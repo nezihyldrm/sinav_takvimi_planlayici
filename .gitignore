@@ -1,0 +1,22 @@
+# Ortam değişkenleri ve gizli anahtarlar (ASLA paylaşma!)
+.env
+backend/.env
+frontend/.env
+ayarlar.env
+backend/ayarlar.env
+
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Sadece yerel rehber ve geçici ekran görüntüleri
+donemlik-proje-rehberi.md
+/*.png
+
+# macOS
+.DS_Store
