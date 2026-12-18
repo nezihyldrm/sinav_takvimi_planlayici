@@ -48,10 +48,3 @@ Uygulama `http://localhost:5173` adresinde, API dokümantasyonu ise `http://127.
 
 ---
 
-## Yol Haritası
-
-- [x] **Aşama 1:** Dinamik ders formu ve FastAPI + Gemini bağlantısı
-- [x] **Aşama 2:** Yapılandırılmış JSON takvim çıktısı, Pomodoro blokları ve yeniden dengeleme
-- [ ] **Aşama 3:** Supabase Auth (kullanıcı girişi), veritabanı kayıtları ve kredi sayacı
-- [ ] **Aşama 4:** Uç senaryo testleri ve canlıya alma (deploy)
-- [ ] **Bonus:** Google Calendar uyumlu `.ics` takvim dosyası dışa aktarma
