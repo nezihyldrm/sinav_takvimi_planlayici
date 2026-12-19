@@ -1,20 +1,32 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Calendar,
   CheckCircle2,
   Circle,
   Clock,
+  Coins,
+  FolderClock,
   Lightbulb,
   Loader2,
+  LogOut,
   Plus,
   RefreshCw,
   Sparkles,
   Trash2,
   AlertTriangle,
 } from 'lucide-react'
+import { supabase } from './supabaseClient'
+import {
+  gorevDurumGuncelle,
+  planDetayGetir,
+  planiKaydet,
+  planiSil,
+  planlariListele,
+} from './planService'
+import AuthScreen from './components/AuthScreen'
 
-const API_BASE = 'http://localhost:8000'
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
 
 function getFutureDate(daysAhead) {
   const d = new Date()
@@ -35,6 +47,19 @@ function formatTurkishDate(isoDate) {
   }
 }
 
+function formatShortDateTime(isoTimestamp) {
+  try {
+    return new Intl.DateTimeFormat('tr-TR', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(isoTimestamp))
+  } catch {
+    return ''
+  }
+}
+
 const ODAK_RENKLERI = {
   'Konu Anlatımı': 'bg-blue-50 text-blue-700 border-blue-200',
   'Soru Çözümü': 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -43,6 +68,13 @@ const ODAK_RENKLERI = {
 }
 
 export default function App() {
+  // Supabase oturum ve kullanıcı kredisi durumu
+  const [session, setSession] = useState(null)
+  const [oturumKontrolEdiliyor, setOturumKontrolEdiliyor] = useState(true)
+  const [kredi, setKredi] = useState(null)
+
+  // Form durumları
+  const [planBasligi, setPlanBasligi] = useState('')
   const [dersler, setDersler] = useState([
     {
       id: 1,
@@ -60,12 +92,79 @@ export default function App() {
     },
   ])
   const [gunlukSaat, setGunlukSaat] = useState(4)
+
+  // Aktif plan ve geçmiş planlar
   const [plan, setPlan] = useState(null)
-  const [tamamlananlar, setTamamlananlar] = useState({})
+  const [gecmisPlanlar, setGecmisPlanlar] = useState([])
+  const [planAciliyor, setPlanAciliyor] = useState(false)
+
+  // Yükleme ve hata durumları
   const [yukleniyor, setYukleniyor] = useState(false)
   const [dengeleniyor, setDengeleniyor] = useState(false)
   const [hata, setHata] = useState('')
-  const [sunucuDurumu, setSunucuDurumu] = useState({ bagli: false, apiKeyHazir: false, model: '' })
+  const [sunucuDurumu, setSunucuDurumu] = useState({
+    bagli: false,
+    apiKeyHazir: false,
+    supabaseSecretHazir: false,
+    model: '',
+  })
+
+  const takvimRef = useRef(null)
+
+  // Supabase oturum durumunu dinle
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session)
+      setOturumKontrolEdiliyor(false)
+    })
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession)
+      if (!nextSession) {
+        setKredi(null)
+        setPlan(null)
+        setGecmisPlanlar([])
+      }
+    })
+
+    return () => subscription.unsubscribe()
+  }, [])
+
+  // Giriş yapan kullanıcının kredisini ve geçmiş planlarını veritabanından yükle
+  useEffect(() => {
+    const userId = session?.user?.id
+    if (!userId) return
+
+    let iptal = false
+
+    async function kullaniciVerileriniYukle() {
+      try {
+        const [{ data: profil }, liste] = await Promise.all([
+          supabase.from('profiller').select('kredi').eq('id', userId).single(),
+          planlariListele(userId),
+        ])
+
+        if (iptal) return
+        if (profil) setKredi(profil.kredi)
+        setGecmisPlanlar(liste)
+
+        // Kullanıcının kayıtlı son planı varsa otomatik aç
+        if (liste.length > 0) {
+          const sonPlan = await planDetayGetir(liste[0].id)
+          if (!iptal) setPlan(sonPlan)
+        }
+      } catch (err) {
+        console.error('Kullanıcı verileri yüklenemedi:', err)
+      }
+    }
+
+    kullaniciVerileriniYukle()
+    return () => {
+      iptal = true
+    }
+  }, [session?.user?.id])
 
   // Backend sağlık durumunu kontrol et
   useEffect(() => {
@@ -75,11 +174,17 @@ export default function App() {
         setSunucuDurumu({
           bagli: true,
           apiKeyHazir: Boolean(data.api_key_hazir),
+          supabaseSecretHazir: Boolean(data.supabase_secret_hazir),
           model: data.model || '',
         })
       })
       .catch(() => {
-        setSunucuDurumu({ bagli: false, apiKeyHazir: false, model: '' })
+        setSunucuDurumu({
+          bagli: false,
+          apiKeyHazir: false,
+          supabaseSecretHazir: false,
+          model: '',
+        })
       })
   }, [])
 
@@ -107,15 +212,103 @@ export default function App() {
     )
   }
 
-  const blokToggle = (blokKey) => {
-    setTamamlananlar((prev) => ({ ...prev, [blokKey]: !prev[blokKey] }))
+  const gecmisListeyiYenile = async () => {
+    if (!session?.user?.id) return
+    const liste = await planlariListele(session.user.id)
+    setGecmisPlanlar(liste)
+  }
+
+  const handlePlanSec = async (planId) => {
+    if (plan?.id === planId) return
+    setHata('')
+    setPlanAciliyor(true)
+    try {
+      const detay = await planDetayGetir(planId)
+      setPlan(detay)
+      if (detay.dersler?.length > 0) {
+        setDersler(
+          detay.dersler.map((d, i) => ({
+            id: Date.now() + i,
+            ad: d.ad || '',
+            sinav_tarihi: d.sinav_tarihi || getFutureDate(7),
+            zorluk: Number(d.zorluk) || 3,
+            konular: d.konular || '',
+          }))
+        )
+      }
+      if (detay.gunluk_saat) {
+        setGunlukSaat(detay.gunluk_saat)
+      }
+    } catch (err) {
+      setHata('Plan yüklenirken bir hata oluştu: ' + err.message)
+    } finally {
+      setPlanAciliyor(false)
+    }
+  }
+
+  const handlePlanSil = async (e, planId) => {
+    e.stopPropagation()
+    try {
+      await planiSil(planId)
+      const yeniListe = gecmisPlanlar.filter((p) => p.id !== planId)
+      setGecmisPlanlar(yeniListe)
+
+      if (plan?.id === planId) {
+        if (yeniListe.length > 0) {
+          const sonraki = await planDetayGetir(yeniListe[0].id)
+          setPlan(sonraki)
+        } else {
+          setPlan(null)
+        }
+      }
+    } catch (err) {
+      setHata('Plan silinemedi: ' + err.message)
+    }
+  }
+
+  // Tik atıldığında anında arayüzü güncelle ve Supabase'e kaydet
+  const blokToggle = async (gorevId, mevcutDurum) => {
+    const yeniDurum = !mevcutDurum
+
+    const durumUygula = (hedefDurum) => {
+      setPlan((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          gunluk_plan: prev.gunluk_plan.map((gun) => ({
+            ...gun,
+            calisma_bloklari: gun.calisma_bloklari.map((b) =>
+              b.id === gorevId ? { ...b, tamamlandi: hedefDurum } : b
+            ),
+          })),
+        }
+      })
+    }
+
+    durumUygula(yeniDurum)
+
+    try {
+      await gorevDurumGuncelle(gorevId, yeniDurum)
+    } catch (err) {
+      // Veritabanı hatası olursa eski haline geri al
+      durumUygula(mevcutDurum)
+      setHata('Görev durumu kaydedilemedi: ' + err.message)
+    }
   }
 
   const handlePlanOlustur = async (e) => {
     e.preventDefault()
     setHata('')
 
-    const gecerliDersler = dersler.filter((d) => d.ad.trim() && d.sinav_tarihi)
+    const gecerliDersler = dersler
+      .filter((d) => d.ad.trim() && d.sinav_tarihi)
+      .map(({ ad, sinav_tarihi, zorluk, konular }) => ({
+        ad: ad.trim(),
+        sinav_tarihi,
+        zorluk: Number(zorluk),
+        konular: konular.trim(),
+      }))
+
     if (gecerliDersler.length === 0) {
       setHata('Lütfen en az bir ders adı ve sınav tarihi gir.')
       return
@@ -123,16 +316,21 @@ export default function App() {
 
     setYukleniyor(true)
     try {
+      const {
+        data: { session: guncelOturum },
+      } = await supabase.auth.getSession()
+      if (!guncelOturum?.access_token) {
+        throw new Error('Oturum süresi dolmuş. Lütfen tekrar giriş yap.')
+      }
+
       const response = await fetch(`${API_BASE}/api/plan-olustur`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${guncelOturum.access_token}`,
+        },
         body: JSON.stringify({
-          dersler: gecerliDersler.map(({ ad, sinav_tarihi, zorluk, konular }) => ({
-            ad: ad.trim(),
-            sinav_tarihi,
-            zorluk: Number(zorluk),
-            konular: konular.trim(),
-          })),
+          dersler: gecerliDersler,
           gunluk_saat: Number(gunlukSaat),
         }),
       })
@@ -142,8 +340,23 @@ export default function App() {
         throw new Error(data.detail || 'Plan oluşturulurken bir hata oluştu.')
       }
 
-      setPlan(data)
-      setTamamlananlar({})
+      if (typeof data.kalan_kredi === 'number') {
+        setKredi(data.kalan_kredi)
+      }
+
+      // Üretilen planı veritabanına (calisma_planlari + gunluk_gorevler) kaydet
+      const kayitliPlan = await planiKaydet({
+        userId: session.user.id,
+        baslik: planBasligi,
+        dersler: gecerliDersler,
+        gunlukSaat: Number(gunlukSaat),
+        planData: data,
+      })
+
+      setPlan(kayitliPlan)
+      setPlanBasligi('')
+      await gecmisListeyiYenile()
+      takvimRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (err) {
       setHata(err.message || 'Sunucuya bağlanılamadı.')
     } finally {
@@ -157,31 +370,43 @@ export default function App() {
     setDengeleniyor(true)
 
     const eksikKonular = []
-    plan.gunluk_plan.forEach((gun, gIdx) => {
-      gun.calisma_bloklari.forEach((blok, bIdx) => {
-        const key = `${gIdx}-${bIdx}`
-        if (!tamamlananlar[key]) {
+    plan.gunluk_plan.forEach((gun) => {
+      gun.calisma_bloklari.forEach((blok) => {
+        if (!blok.tamamlandi) {
           eksikKonular.push(`${blok.ders}: ${blok.konu} (${blok.sure_dk} dk)`)
         }
       })
     })
 
+    const gecerliDersler = dersler
+      .filter((d) => d.ad.trim() && d.sinav_tarihi)
+      .map(({ ad, sinav_tarihi, zorluk, konular }) => ({
+        ad: ad.trim(),
+        sinav_tarihi,
+        zorluk: Number(zorluk),
+        konular: konular.trim(),
+      }))
+
     try {
+      const {
+        data: { session: guncelOturum },
+      } = await supabase.auth.getSession()
+      if (!guncelOturum?.access_token) {
+        throw new Error('Oturum süresi dolmuş. Lütfen tekrar giriş yap.')
+      }
+
       const response = await fetch(`${API_BASE}/api/yeniden-dengele`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${guncelOturum.access_token}`,
+        },
         body: JSON.stringify({
-          dersler: dersler
-            .filter((d) => d.ad.trim() && d.sinav_tarihi)
-            .map(({ ad, sinav_tarihi, zorluk, konular }) => ({
-              ad: ad.trim(),
-              sinav_tarihi,
-              zorluk: Number(zorluk),
-              konular: konular.trim(),
-            })),
+          dersler: gecerliDersler,
           gunluk_saat: Number(gunlukSaat),
           tamamlanmayan_konular: eksikKonular.slice(0, 15),
-          not_aciklama: 'Bugün planlanan bazı blokları yetiştiremedim, kalan günlere dengeli şekilde yeniden dağıt.',
+          not_aciklama:
+            'Bugün planlanan bazı blokları yetiştiremedim, kalan günlere dengeli şekilde yeniden dağıt.',
         }),
       })
 
@@ -190,8 +415,21 @@ export default function App() {
         throw new Error(data.detail || 'Yeniden dengeleme başarısız oldu.')
       }
 
-      setPlan(data)
-      setTamamlananlar({})
+      if (typeof data.kalan_kredi === 'number') {
+        setKredi(data.kalan_kredi)
+      }
+
+      const kayitliPlan = await planiKaydet({
+        userId: session.user.id,
+        baslik: `${plan.baslik.replace(/ \(Dengelenmiş\)$/, '')} (Dengelenmiş)`,
+        dersler: gecerliDersler,
+        gunlukSaat: Number(gunlukSaat),
+        planData: data,
+      })
+
+      setPlan(kayitliPlan)
+      await gecmisListeyiYenile()
+      takvimRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (err) {
       setHata(err.message || 'Sunucuya bağlanılamadı.')
     } finally {
@@ -203,14 +441,34 @@ export default function App() {
   const toplamBlok = plan
     ? plan.gunluk_plan.reduce((acc, g) => acc + g.calisma_bloklari.length, 0)
     : 0
-  const bitenBlok = Object.values(tamamlananlar).filter(Boolean).length
+  const bitenBlok = plan
+    ? plan.gunluk_plan.reduce(
+        (acc, g) => acc + g.calisma_bloklari.filter((b) => b.tamamlandi).length,
+        0
+      )
+    : 0
   const ilerlemeYuzdesi = toplamBlok > 0 ? Math.round((bitenBlok / toplamBlok) * 100) : 0
+
+  if (oturumKontrolEdiliyor) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex items-center gap-2.5 text-sm font-medium text-slate-500">
+          <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+          Oturum kontrol ediliyor...
+        </div>
+      </div>
+    )
+  }
+
+  if (!session) {
+    return <AuthScreen />
+  }
 
   return (
     <div className="min-h-screen bg-slate-50">
       {/* Üst Menü */}
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
               <Calendar className="h-5 w-5" />
@@ -225,7 +483,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium ${
                 sunucuDurumu.bagli
@@ -250,11 +508,51 @@ export default function App() {
                   ? `Hazır (${sunucuDurumu.model})`
                   : 'API Anahtarı Bekleniyor'}
             </span>
+
+            {/* Kalan Kredi Rozeti */}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-700">
+              <Coins className="h-3.5 w-3.5" />
+              {kredi !== null ? `${kredi} Kredi` : '...'}
+            </span>
+
+            {/* Kullanıcı E-posta ve Çıkış */}
+            <span className="hidden text-slate-500 md:inline">{session.user.email}</span>
+            <button
+              type="button"
+              onClick={() => supabase.auth.signOut()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+              title="Çıkış Yap"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Çıkış
+            </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
+        {/* Supabase Secret Key uyarısı */}
+        {sunucuDurumu.bagli && sunucuDurumu.apiKeyHazir && !sunucuDurumu.supabaseSecretHazir && (
+          <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+            <div>
+              <p className="font-semibold">Kredi Sayacı İçin Son 1 Adım: Supabase Secret Key</p>
+              <p className="mt-0.5 text-amber-800">
+                Supabase Panel → <strong>Settings → API Keys</strong> sayfasından{' '}
+                <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">
+                  Secret key
+                </code>{' '}
+                değerini kopyalayıp{' '}
+                <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">
+                  backend/ayarlar.env
+                </code>{' '}
+                içindeki <code className="font-mono text-xs">SUPABASE_SECRET_KEY=</code> satırına
+                yapıştır ve kaydet.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* API anahtarı uyarısı */}
         {sunucuDurumu.bagli && !sunucuDurumu.apiKeyHazir && (
           <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -273,8 +571,8 @@ export default function App() {
         )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* SOL PANEL: Ders Giriş Formu */}
-          <section className="lg:col-span-5">
+          {/* SOL PANEL: Ders Formu + Geçmiş Planlarım */}
+          <section className="space-y-5 lg:col-span-5">
             <form
               onSubmit={handlePlanOlustur}
               className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
@@ -292,6 +590,20 @@ export default function App() {
                   <Plus className="h-3.5 w-3.5" />
                   Ders Ekle
                 </button>
+              </div>
+
+              {/* Plan Başlığı */}
+              <div className="mb-4">
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Plan Başlığı <span className="text-slate-400">(opsiyonel)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Örn: 2026 Güz Finalleri"
+                  value={planBasligi}
+                  onChange={(e) => setPlanBasligi(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                />
               </div>
 
               <div className="space-y-3.5">
@@ -420,27 +732,87 @@ export default function App() {
 
               <button
                 type="submit"
-                disabled={yukleniyor}
+                disabled={yukleniyor || kredi === 0}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {yukleniyor ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Takvim Hazırlanıyor...
+                    Takvim Hazırlanıyor ve Kaydediliyor...
                   </>
+                ) : kredi === 0 ? (
+                  'Ücretsiz Kredin Tükendi (0 Kredi)'
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-                    Çalışma Takvimi Oluştur
+                    Çalışma Takvimi Oluştur (1 Kredi)
                   </>
                 )}
               </button>
             </form>
+
+            {/* GEÇMİŞ PLANLARIM */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <FolderClock className="h-4 w-4 text-indigo-600" />
+                Geçmiş Planlarım ({gecmisPlanlar.length})
+              </h2>
+
+              {gecmisPlanlar.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Henüz kayıtlı planın yok. İlk takvimini oluşturduğunda burada otomatik
+                  saklanacak.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {gecmisPlanlar.map((p) => {
+                    const secili = plan?.id === p.id
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => handlePlanSec(p.id)}
+                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition ${
+                          secili
+                            ? 'border-indigo-300 bg-indigo-50/70'
+                            : 'border-slate-200 bg-slate-50/50 hover:border-indigo-200 hover:bg-white'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {p.baslik}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {p.toplam_kalan_gun} gün · {p.gunluk_saat} sa/gün ·{' '}
+                            {formatShortDateTime(p.created_at)}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => handlePlanSil(e, p.id)}
+                          className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                          title="Planı sil"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           </section>
 
-          {/* SAĞ PANEL: Oluşturulan Takvim */}
-          <section className="lg:col-span-7">
-            {!plan ? (
+          {/* SAĞ PANEL: Oluşturulan / Seçilen Takvim */}
+          <section ref={takvimRef} className="scroll-mt-20 lg:col-span-7">
+            {planAciliyor ? (
+              <div className="flex h-full min-h-[420px] items-center justify-center rounded-2xl border border-slate-200 bg-white">
+                <div className="flex items-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+                  Plan yükleniyor...
+                </div>
+              </div>
+            ) : !plan ? (
               <div className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
                 <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
                   <Sparkles className="h-7 w-7" />
@@ -450,7 +822,8 @@ export default function App() {
                 </h3>
                 <p className="mt-1.5 max-w-sm text-sm text-slate-500">
                   Soldaki forma derslerini, sınav tarihlerini ve zorluk seviyelerini girip
-                  butona bas. Gemini senin için gün gün Pomodoro blokları hazırlasın.
+                  butona bas. Gemini senin için gün gün Pomodoro blokları hazırlayıp
+                  veritabanına kaydetsin.
                 </p>
               </div>
             ) : (
@@ -463,20 +836,22 @@ export default function App() {
                         {plan.toplam_kalan_gun} Günlük Plan
                       </span>
                       <h2 className="mt-1.5 text-lg font-bold text-slate-900">
-                        Çalışma Stratejin
+                        {plan.baslik || 'Çalışma Stratejin'}
                       </h2>
                     </div>
 
                     <button
                       type="button"
                       onClick={handleYenidenDengele}
-                      disabled={dengeleniyor}
+                      disabled={dengeleniyor || kredi === 0}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
                       />
-                      {dengeleniyor ? 'Dengeleniyor...' : 'Yetişmedi — Yeniden Dengele'}
+                      {dengeleniyor
+                        ? 'Dengeleniyor...'
+                        : 'Yetişmedi — Yeniden Dengele (1 Kredi)'}
                     </button>
                   </div>
 
@@ -525,17 +900,16 @@ export default function App() {
                       </div>
 
                       <div className="space-y-2.5">
-                        {gun.calisma_bloklari.map((blok, bIdx) => {
-                          const key = `${gIdx}-${bIdx}`
-                          const bitti = Boolean(tamamlananlar[key])
+                        {gun.calisma_bloklari.map((blok) => {
+                          const bitti = Boolean(blok.tamamlandi)
                           const renk =
                             ODAK_RENKLERI[blok.odak] ||
                             'bg-slate-50 text-slate-700 border-slate-200'
 
                           return (
                             <div
-                              key={key}
-                              onClick={() => blokToggle(key)}
+                              key={blok.id}
+                              onClick={() => blokToggle(blok.id, bitti)}
                               className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
                                 bitti
                                   ? 'border-emerald-200 bg-emerald-50/40 opacity-75'

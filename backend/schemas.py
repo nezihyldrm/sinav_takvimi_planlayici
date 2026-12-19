@@ -54,3 +54,8 @@ class CalismaPlaniResponse(BaseModel):
     toplam_kalan_gun: int = Field(..., description="İlk günden son sınava kadar planlanan toplam gün sayısı")
     genel_strateji: str = Field(..., description="Tüm sınav dönemine yönelik 1-2 cümlelik genel strateji özeti")
     gunluk_plan: list[GunlukPlan]
+
+
+class PlanApiYaniti(CalismaPlaniResponse):
+    """Frontend'e dönen nihai yanıt (Gemini planı + güncel kalan kredi)."""
+    kalan_kredi: int = Field(..., description="İşlem sonrası kullanıcının kalan kredi sayısı")

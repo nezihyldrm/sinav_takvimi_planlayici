@@ -14,8 +14,9 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 
-# Sadece yerel rehber ve geçici ekran görüntüleri
+# Sadece yerel rehber, kişisel notlar ve geçici ekran görüntüleri
 donemlik-proje-rehberi.md
+yol-haritasi.md
 /*.png
 
 # macOS
