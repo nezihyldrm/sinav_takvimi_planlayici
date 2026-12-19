@@ -29,7 +29,12 @@ Yapay zeka (Google Gemini) destekli, öğrencilerin sınav tarihlerine ve ders z
 
 ## Yerel Kurulum ve Çalıştırma
 
-### 1. Backend (FastAPI)
+### 1. Veritabanı (Supabase)
+
+1. Ücretsiz bir [Supabase](https://supabase.com) projesi oluşturun.
+2. Panelden **SQL Editor → New query** ekranını açıp [`supabase/schema.sql`](supabase/schema.sql) dosyasının içeriğini yapıştırın ve **Run** butonuna basın. *(Tüm tablolar, RLS güvenlik kuralları, otomatik profil tetikleyicisi ve atomik kredi fonksiyonu tek seferde kurulur.)*
+
+### 2. Backend (FastAPI)
 
 ```bash
 cd backend
@@ -40,7 +45,7 @@ uv sync
 uv run uvicorn main:app --reload --port 8000
 ```
 
-### 2. Frontend (React + Vite)
+### 3. Frontend (React + Vite)
 
 ```bash
 cd frontend
