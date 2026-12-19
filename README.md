@@ -1,25 +1,28 @@
 # Sınav Takvimi Planlayıcı
 
-Yapay zeka (Google Gemini) destekli, öğrencilerin sınav tarihlerine ve ders zorluklarına göre gün gün Pomodoro çalışma programı oluşturan ve yetişmeyen konuları akıllıca yeniden dengeleyen mikro-SaaS web uygulaması.
+Yapay zeka (Google Gemini) destekli, öğrencilerin sınav tarihlerine ve ders zorluklarına göre gün gün Pomodoro çalışma programı oluşturan, planları ve ilerlemeyi veritabanında kalıcı olarak saklayan ve yetişmeyen konuları akıllıca yeniden dengeleyen mikro-SaaS web uygulaması.
 
 > SUBÜ Artek LLM Dönemlik Proje çalışması kapsamında geliştirilmektedir.
 
 ---
 
-## Mevcut Özellikler (Aşama 1 & 2 — MVP)
+## Özellikler
 
-- **Dinamik Ders & Sınav Formu:** Ders adı, sınav tarihi, 1–5 arası zorluk derecesi, opsiyonel alt konular ve günlük maksimum çalışma saati ayarı.
+- **Kullanıcı Girişi (Supabase Auth):** E-posta ve şifre ile kayıt olma / giriş yapma; her kullanıcı sadece kendi verilerine erişir (Row Level Security — RLS).
+- **Dinamik Ders & Sınav Formu:** Plan başlığı, ders adı, sınav tarihi, 1–5 arası zorluk derecesi, opsiyonel alt konular ve günlük maksimum çalışma saati ayarı.
 - **Yapılandırılmış Çıktı (Structured JSON):** Google Gemini API + Pydantic şema doğrulaması ile her gün için Pomodoro uyumlu bloklar (`ders`, `konu`, `sure_dk`, `odak`) ve günlük çalışma ipuçları.
-- **İlerleme Takibi:** Tamamlanan çalışma bloklarına tik atma ve canlı ilerleme çubuğu.
-- **Akıllı Yeniden Dengeleme:** *"Yetişmedi — Yeniden Dengele"* butonu ile tamamlanmayan blokları kalan günlere günlük saat sınırını aşmadan yeniden dağıtma.
-- **Otomatik Yedek Model & Hata Yönetimi:** Yoğunluk (503) veya kota (429) durumlarında otomatik tekrar deneme ve yedek Gemini modellerine geçiş.
+- **Kalıcı Kayıtlar & Geçmiş Planlarım:** Oluşturulan her takvim (`calisma_planlari`) ve tekil çalışma bloğu (`gunluk_gorevler`) PostgreSQL veritabanında saklanır; atılan tikler anında kaydedilir ve eski planlar tekrar açılabilir veya silinebilir.
+- **Akıllı Yeniden Dengeleme:** *"Yetişmedi — Yeniden Dengele"* butonu ile tamamlanmayan blokları kalan günlere günlük saat sınırını aşmadan yeniden dağıtır.
+- **Atomik Kredi Sayacı:** Yeni üyelere başlangıçta otomatik 10 kredi tanımlanır. Backend her istekte JWT oturumunu doğrular; yalnızca plan başarıyla üretildiğinde 1 kredi düşer (hata durumunda kredi eksilmez).
+- **Otomatik Yedek Model & Hata Yönetimi:** Yoğunluk (`503`) veya kota (`429`) durumlarında otomatik tekrar deneme ve yedek Gemini modellerine geçiş.
 
 ---
 
 ## Teknoloji Yığını
 
-- **Frontend:** React 19, Vite, Tailwind CSS, Lucide Icons
+- **Frontend:** React 19, Vite, Tailwind CSS, Lucide Icons, `@supabase/supabase-js`
 - **Backend:** Python 3.12, FastAPI, Pydantic, `google-genai`, `uv`
+- **Veritabanı & Auth:** Supabase (PostgreSQL, Auth, Row Level Security)
 - **LLM:** Google Gemini API (`gemini-3.5-flash-lite` + otomatik yedek modeller)
 
 ---
@@ -31,7 +34,8 @@ Yapay zeka (Google Gemini) destekli, öğrencilerin sınav tarihlerine ve ders z
 ```bash
 cd backend
 cp ayarlar.ornek.env ayarlar.env
-# ayarlar.env içine Google AI Studio'dan aldığın GEMINI_API_KEY değerini yapıştır
+# ayarlar.env içine GEMINI_API_KEY, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY
+# ve SUPABASE_SECRET_KEY değerlerini yapıştır
 uv sync
 uv run uvicorn main:app --reload --port 8000
 ```
@@ -40,11 +44,10 @@ uv run uvicorn main:app --reload --port 8000
 
 ```bash
 cd frontend
+cp .env.example .env
+# .env içine VITE_SUPABASE_URL ve VITE_SUPABASE_PUBLISHABLE_KEY değerlerini yapıştır
 npm install
 npm run dev -- --port 5173
 ```
 
 Uygulama `http://localhost:5173` adresinde, API dokümantasyonu ise `http://127.0.0.1:8000/docs` adresinde açılır.
-
----
-
