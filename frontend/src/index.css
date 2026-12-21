@@ -8,6 +8,7 @@
   --c5: #38bdf8;
 
   --bg: #eef1fa;
+  --dock-bg: #eef1fa;
   --surface: rgba(255, 255, 255, 0.78);
   --surface-solid: #ffffff;
   --surface-subtle: rgba(25, 32, 56, 0.04);
@@ -19,6 +20,7 @@
 
 :root.dark {
   --bg: #090c15;
+  --dock-bg: #090c15;
   --surface: rgba(255, 255, 255, 0.048);
   --surface-solid: #131826;
   --surface-subtle: rgba(255, 255, 255, 0.038);
@@ -31,12 +33,16 @@
 html,
 body {
   font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  background-color: var(--bg);
+  background-color: #eef1fa;
   color: var(--text);
   overflow-x: hidden;
   max-width: 100vw;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+html.dark,
+html.dark body {
+  background-color: #090c15;
 }
 
 .font-mono-num {
@@ -50,11 +56,13 @@ body {
 }
 
 .au-bottom-dock {
-  background: color-mix(in srgb, var(--surface-solid) 86%, transparent);
+  background-color: #eef1fa;
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
+}
+
+html.dark .au-bottom-dock {
+  background-color: #090c15;
 }
 
 /* iOS Safari'de input odaklanınca sayfanın otomatik yakınlaşmasını (zoom) engelle
@@ -73,13 +81,19 @@ input[type='time'] {
   }
 }
 
-/* Aurora v2 arka plan yumuşak ışık küreleri */
+/* Aurora v2 arka plan yumuşak ışık küreleri
+   (iOS Safari üst/alt bar renk örnekleyicisi için opak arka plan zorunlu) */
 .au-ambient {
   position: fixed;
   inset: 0;
+  background-color: #eef1fa;
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
+}
+
+html.dark .au-ambient {
+  background-color: #090c15;
 }
 
 .au-ambient .orb {

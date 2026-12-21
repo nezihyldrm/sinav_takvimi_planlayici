@@ -1,12 +1,30 @@
 <!doctype html>
-<html lang="tr">
+<html lang="tr" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
+    <meta name="theme-color" id="meta-theme-color" content="#090c15" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Sınav Takvimi Planlayıcı — AI Çalışma Asistanı</title>
+    <script>
+      ;(function () {
+        try {
+          var kayitli = localStorage.getItem('sinav_aurora_tema')
+          var tema = kayitli === 'light' ? 'light' : 'dark'
+          var bg = tema === 'dark' ? '#090c15' : '#eef1fa'
+          var kok = document.documentElement
+          kok.classList.toggle('dark', tema === 'dark')
+          kok.style.colorScheme = tema
+          kok.style.backgroundColor = bg
+          var meta = document.getElementById('meta-theme-color')
+          if (meta) meta.setAttribute('content', bg)
+        } catch (e) {}
+      })()
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

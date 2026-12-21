@@ -33,9 +33,6 @@ export function baslangicTemasiAl() {
   } catch {
     // localStorage erişilemezse varsayılana düş
   }
-  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
-    return 'light'
-  }
   return 'dark'
 }
 
@@ -50,9 +47,22 @@ export function baslangicPaletiAl() {
 }
 
 export function temayiUygula(tema, paletId) {
+  const koyuMu = tema === 'dark'
+  const bgHex = koyuMu ? '#090c15' : '#eef1fa'
   const kok = document.documentElement
-  kok.classList.toggle('dark', tema === 'dark')
-  kok.style.colorScheme = tema === 'dark' ? 'dark' : 'light'
+
+  kok.classList.toggle('dark', koyuMu)
+  kok.style.colorScheme = koyuMu ? 'dark' : 'light'
+  kok.style.backgroundColor = bgHex
+  if (document.body) {
+    document.body.style.backgroundColor = bgHex
+  }
+
+  // iOS Safari ve Android Chrome üst/alt bar rengini senkronla
+  const meta = document.getElementById('meta-theme-color')
+  if (meta) {
+    meta.setAttribute('content', bgHex)
+  }
 
   const seciliPalet =
     AURORA_PALETLERI.find((p) => p.id === paletId) || AURORA_PALETLERI[0]
