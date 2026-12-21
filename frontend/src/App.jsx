@@ -69,12 +69,12 @@ const URETIM_ADIMLARI = [
 ]
 
 const MENULER = [
-  { id: 'bugun', etiket: 'Bugün', Ikon: Sun },
-  { id: 'takvim', etiket: 'Takvim', Ikon: Calendar },
-  { id: 'pomodoro', etiket: 'Pomodoro', Ikon: Timer },
-  { id: 'yeni', etiket: 'Yeni Plan', Ikon: Plus },
-  { id: 'gecmis', etiket: 'Geçmiş', Ikon: History },
-  { id: 'ayarlar', etiket: 'Ayarlar', Ikon: Settings },
+  { id: 'bugun', etiket: 'Bugün', mobilEtiket: 'Bugün', Ikon: Sun },
+  { id: 'takvim', etiket: 'Takvim', mobilEtiket: 'Takvim', Ikon: Calendar },
+  { id: 'pomodoro', etiket: 'Pomodoro', mobilEtiket: 'Odak', Ikon: Timer },
+  { id: 'yeni', etiket: 'Yeni Plan', mobilEtiket: 'Yeni', Ikon: Plus },
+  { id: 'gecmis', etiket: 'Geçmiş', mobilEtiket: 'Geçmiş', Ikon: History },
+  { id: 'ayarlar', etiket: 'Ayarlar', mobilEtiket: 'Ayarlar', Ikon: Settings },
 ]
 
 async function guvenliJsonOku(response) {
@@ -1034,7 +1034,7 @@ export default function App() {
     return (
       <div
         key={blok.id}
-        className="flex items-center gap-3 rounded-xl border px-3 py-2.5 transition"
+        className="flex items-start gap-2.5 rounded-xl border px-3 py-3 transition sm:items-center sm:gap-3 sm:py-2.5"
         style={{
           borderLeft: `3px solid ${renk}`,
           borderColor: aktifMi
@@ -1050,7 +1050,7 @@ export default function App() {
           type="button"
           onClick={() => blokToggle(blok.id, bitti)}
           aria-label={bitti ? 'Tamamlandı işaretini kaldır' : 'Tamamlandı olarak işaretle'}
-          className="flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded-md border transition"
+          className="mt-0.5 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border transition sm:mt-0 sm:h-5.5 sm:w-5.5"
           style={{
             borderColor: bitti
               ? renk
@@ -1067,17 +1067,34 @@ export default function App() {
           className="min-w-0 flex-1 cursor-pointer"
         >
           <p
-            className={`truncate text-sm font-semibold ${bitti ? 'line-through' : ''}`}
+            className={`line-clamp-2 text-sm font-semibold leading-snug sm:truncate ${
+              bitti ? 'line-through' : ''
+            }`}
             style={{ color: 'var(--text)' }}
           >
             {blok.konu}
           </p>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-            <span className="font-medium" style={{ color: renk }}>
+          <div
+            className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs"
+            style={{ color: 'var(--muted)' }}
+          >
+            <span className="font-semibold" style={{ color: renk }}>
               {blok.ders}
-            </span>{' '}
-            · {blok.odak} · {blok.sure_dk} dk
-          </p>
+            </span>
+            <span>·</span>
+            <span>{blok.odak}</span>
+            <span>·</span>
+            <span>{blok.sure_dk} dk</span>
+            <span className="sm:hidden">
+              <PomodoroNoktalari
+                toplam={toplamPomo}
+                tamamlanan={tamamlananPomo}
+                bitti={bitti}
+                aktifCalisiyor={aktifMi && pomoCalisiyor && pomoAsama === 'odak'}
+                renk={renk}
+              />
+            </span>
+          </div>
         </div>
 
         <div className="hidden sm:block">
@@ -1093,7 +1110,7 @@ export default function App() {
         {!bitti &&
           (aktifMi ? (
             <span
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold"
+              className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-bold sm:mt-0 sm:py-1"
               style={{
                 backgroundColor: `color-mix(in srgb, ${renk} 16%, transparent)`,
                 color: 'var(--text)',
@@ -1111,7 +1128,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => goreveOdakla(blok)}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition hover:opacity-90"
+              className="mt-0.5 inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition hover:opacity-90 sm:mt-0 sm:min-h-0 sm:px-2.5"
               style={{
                 borderColor: 'var(--line)',
                 color: 'var(--muted)',
@@ -1163,7 +1180,7 @@ export default function App() {
   const bekleyenGorevler = tumGorevler.filter((g) => !g.tamamlandi)
 
   return (
-    <div className="relative min-h-screen pb-12">
+    <div className="pb-safe-nav relative min-h-[100dvh] md:pb-12">
       {/* Aurora v2 Arka Plan Yumuşak Işık Küreleri */}
       <div className="au-ambient">
         <i className="orb orb-1" />
@@ -1171,11 +1188,11 @@ export default function App() {
         <i className="orb orb-3" />
       </div>
 
-      <div className="relative z-10 mx-auto max-w-6xl px-3 pt-4 sm:px-5">
+      <div className="relative z-10 mx-auto max-w-6xl px-3 pt-3 sm:px-5 sm:pt-4">
         {/* AURORA v2 YÜZEN ÜST MENÜ */}
-        <header className="au-card relative z-30 mb-4 flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 sm:px-4">
+        <header className="au-card relative z-30 mb-3.5 flex items-center justify-between gap-2 px-3 py-2.5 sm:mb-4 sm:gap-3 sm:px-4">
           {/* Logo */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <span
               className="inline-block h-7 w-7 shrink-0 rounded-lg"
               style={{
@@ -1184,7 +1201,7 @@ export default function App() {
               }}
             />
             <span
-              className="text-sm font-bold tracking-tight sm:text-base"
+              className="truncate text-sm font-bold tracking-tight sm:text-base"
               style={{ color: 'var(--text)' }}
             >
               Sınav Takvimi
@@ -1195,7 +1212,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setAktifSekme('pomodoro')}
-                className="font-mono-num ml-1 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold"
+                className="font-mono-num ml-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold sm:ml-1 sm:px-2.5 sm:py-1 sm:text-xs"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--c1) 14%, transparent)',
                   borderColor: 'color-mix(in srgb, var(--c1) 35%, transparent)',
@@ -1211,10 +1228,10 @@ export default function App() {
             )}
           </div>
 
-          {/* Orta Hap Sekmeler */}
+          {/* Orta Hap Sekmeler (Yalnızca Tablet ve Masaüstünde; Mobilde Alt Dock Kullanılır) */}
           <nav
             aria-label="Ana menü"
-            className="order-3 flex w-full items-center justify-between gap-1 rounded-xl p-1 sm:order-2 sm:w-auto"
+            className="hidden items-center gap-1 rounded-xl p-1 md:flex"
             style={{ backgroundColor: 'var(--surface-subtle)' }}
           >
             {MENULER.map(({ id, etiket, Ikon }) => {
@@ -1228,7 +1245,7 @@ export default function App() {
                     setDengelemeUyarisi('')
                     setAktifSekme(id)
                   }}
-                  className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-initial sm:px-3.5 sm:text-[13px]"
+                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-semibold transition lg:px-3.5"
                   style={
                     aktif
                       ? {
@@ -1250,7 +1267,7 @@ export default function App() {
                   <span>{etiket}</span>
                   {id === 'gecmis' && gecmisPlanlar.length > 0 && (
                     <span
-                      className="hidden rounded-full px-1.5 py-0.2 text-[10px] font-bold md:inline-block"
+                      className="hidden rounded-full px-1.5 py-0.2 text-[10px] font-bold lg:inline-block"
                       style={{
                         backgroundColor: 'color-mix(in srgb, var(--text) 9%, transparent)',
                         color: 'var(--muted)',
@@ -1264,15 +1281,17 @@ export default function App() {
             })}
           </nav>
 
-          {/* Sağ Araçlar: Yalnızca hata varsa uyarı + Kredi + Palet + Tema + Çıkış */}
-          <div className="order-2 flex items-center gap-2 sm:order-3">
+          {/* Sağ Araçlar: Kredi + Palet + Tema + (Masaüstünde Çıkış; Mobilde Ayarlar'da) */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {sunucuDurumu.kontrolEdildi &&
               (!sunucuDurumu.bagli ||
                 !sunucuDurumu.apiKeyHazir ||
                 !sunucuDurumu.supabaseSecretHazir) && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-500">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-500">
                   <span className="h-2 w-2 rounded-full bg-rose-500" />
-                  {!sunucuDurumu.bagli ? 'Sunucu Kapalı' : 'Yapılandırma Eksik'}
+                  <span className="hidden sm:inline">
+                    {!sunucuDurumu.bagli ? 'Sunucu Kapalı' : 'Yapılandırma Eksik'}
+                  </span>
                 </span>
               )}
 
@@ -1286,7 +1305,7 @@ export default function App() {
                 type="button"
                 onClick={() => setKrediBilgiAcik((v) => !v)}
                 onBlur={() => setKrediBilgiAcik(false)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition hover:opacity-90"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition hover:opacity-90 sm:px-3"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--c1) 12%, transparent)',
                   borderColor: 'color-mix(in srgb, var(--c1) 28%, transparent)',
@@ -1299,7 +1318,7 @@ export default function App() {
 
               {krediBilgiAcik && (
                 <div
-                  className="au-card absolute top-full right-0 z-30 mt-2 w-64 p-3.5 text-left text-xs shadow-xl"
+                  className="au-card fixed top-16 right-3 left-3 z-40 p-3.5 text-left text-xs shadow-xl sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-64"
                   style={{ backgroundColor: 'var(--surface-solid)' }}
                 >
                   <p className="font-bold" style={{ color: 'var(--text)' }}>
@@ -1329,7 +1348,7 @@ export default function App() {
 
               {paletMenuAcik && (
                 <div
-                  className="au-card absolute top-full right-0 z-30 mt-2 w-52 p-2 text-xs shadow-xl"
+                  className="au-card absolute top-full right-0 z-40 mt-2 w-52 max-w-[calc(100vw-24px)] p-2 text-xs shadow-xl"
                   style={{ backgroundColor: 'var(--surface-solid)' }}
                 >
                   <p
@@ -1346,7 +1365,7 @@ export default function App() {
                         setPaletId(p.id)
                         setPaletMenuAcik(false)
                       }}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 font-semibold transition"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2.5 font-semibold transition sm:py-2"
                       style={{
                         backgroundColor:
                           paletId === p.id
@@ -1386,17 +1405,17 @@ export default function App() {
               {tema === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
-            {/* Çıkış */}
+            {/* Çıkış (Masaüstünde üst çubukta, mobilde Ayarlar sekmesinde) */}
             <button
               type="button"
               onClick={() => supabase.auth.signOut()}
               aria-label="Çıkış yap"
               title={`${session.user.email} — Çıkış Yap`}
-              className="flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition hover:opacity-90"
+              className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition hover:opacity-90 md:flex"
               style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Çıkış</span>
+              <span>Çıkış</span>
             </button>
           </div>
         </header>
@@ -1482,10 +1501,10 @@ export default function App() {
                 ) : (
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                     {/* KART 1 (SOL ÜST): SIRADAKİ SINAV & GERİ SAYIM */}
-                    <section className="au-card au-shine flex flex-col justify-between p-6 sm:p-7 lg:col-span-7">
+                    <section className="au-card au-shine flex flex-col justify-between p-4 sm:p-7 lg:col-span-7">
                       <div>
                         <div
-                          className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold"
+                          className="inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-semibold sm:text-xs"
                           style={{
                             backgroundColor:
                               'color-mix(in srgb, var(--c1) 13%, transparent)',
@@ -1494,15 +1513,17 @@ export default function App() {
                           }}
                         >
                           <i
-                            className="inline-block h-1.5 w-1.5 rounded-full"
+                            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
                             style={{ backgroundColor: 'var(--c1)' }}
                           />
-                          {ilkSinav
-                            ? `Sıradaki sınav · ${formatTurkishDate(ilkSinav.sinav_tarihi)}`
-                            : plan.baslik || 'Aktif Çalışma Planı'}
+                          <span className="truncate">
+                            {ilkSinav
+                              ? `Sıradaki sınav · ${formatTurkishDate(ilkSinav.sinav_tarihi)}`
+                              : plan.baslik || 'Aktif Çalışma Planı'}
+                          </span>
                         </div>
 
-                        <div className="mt-3 mb-2 text-6xl leading-none font-bold tracking-tighter sm:text-7xl">
+                        <div className="mt-3 mb-2 text-5xl leading-none font-bold tracking-tighter sm:text-7xl">
                           {ilkSinav ? (
                             ilkSinav.kalanGun === 0 ? (
                               <span className="au-grad-text">Bugün!</span>
@@ -1594,11 +1615,11 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <div className="grid grid-cols-1 gap-2 pt-1 sm:flex sm:flex-wrap sm:items-center">
                           <button
                             type="button"
                             onClick={() => setIcsModalAcik(true)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-90"
+                            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 sm:min-h-0"
                             style={{
                               borderColor: 'var(--line)',
                               backgroundColor: 'var(--surface-subtle)',
@@ -1606,7 +1627,7 @@ export default function App() {
                             }}
                           >
                             <CalendarPlus
-                              className="h-3.5 w-3.5"
+                              className="h-3.5 w-3.5 shrink-0"
                               style={{ color: 'var(--c1)' }}
                             />
                             Takvime Aktar (.ics)
@@ -1616,7 +1637,7 @@ export default function App() {
                             type="button"
                             onClick={handleYenidenDengele}
                             disabled={dengeleniyor || kredi === 0}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0"
                             style={{
                               borderColor: 'var(--line)',
                               backgroundColor: 'var(--surface-subtle)',
@@ -1624,7 +1645,7 @@ export default function App() {
                             }}
                           >
                             <RefreshCw
-                              className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
+                              className={`h-3.5 w-3.5 shrink-0 ${dengeleniyor ? 'animate-spin' : ''}`}
                               style={{ color: 'var(--c2)' }}
                             />
                             {dengeleniyor
@@ -1663,7 +1684,7 @@ export default function App() {
                     </div>
 
                     {/* KART 3 (SOL ALT): SEÇİLİ GÜNÜN ÇALIŞMA BLOKLARI */}
-                    <section className="au-card p-5 sm:p-6 lg:col-span-7">
+                    <section className="au-card p-4 sm:p-6 lg:col-span-7">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h3 className="text-base font-bold" style={{ color: 'var(--text)' }}>
@@ -1733,7 +1754,7 @@ export default function App() {
                     </section>
 
                     {/* KART 4 (SAĞ ALT): HAFTA / PLAN RİTMİ VE STRATEJİ */}
-                    <section className="au-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-5">
+                    <section className="au-card flex flex-col justify-between p-4 sm:p-6 lg:col-span-5">
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <h3 className="text-base font-bold" style={{ color: 'var(--text)' }}>
@@ -1748,8 +1769,8 @@ export default function App() {
                           </span>
                         </div>
 
-                        {/* Yığılmış Günlük Sütun Grafiği (Tıklanabilir) */}
-                        <div className="mt-4 flex h-44 items-end gap-2">
+                        {/* Yığılmış Günlük Sütun Grafiği (Tıklanabilir, mobilde taşmaz) */}
+                        <div className="mt-4 flex h-44 items-end gap-1.5 overflow-x-auto pb-1 sm:gap-2">
                           {plan.gunluk_plan.slice(0, 10).map((gun) => {
                             const gunDk = gun.calisma_bloklari.reduce(
                               (acc, b) => acc + b.sure_dk,
@@ -1770,7 +1791,7 @@ export default function App() {
                                 type="button"
                                 onClick={() => setSeciliGunTarihi(gun.tarih)}
                                 title={`${formatTurkishDate(gun.tarih)} · ${dakikaFormatla(gunDk)}`}
-                                className="flex h-full flex-1 cursor-pointer flex-col items-center justify-end gap-1.5"
+                                className="flex h-full min-w-[28px] flex-1 cursor-pointer flex-col items-center justify-end gap-1.5"
                               >
                                 <div
                                   className="flex w-full max-w-[30px] flex-col-reverse gap-0.5 overflow-hidden rounded-lg transition"
@@ -1864,24 +1885,24 @@ export default function App() {
                 ) : (
                   <div className="space-y-4">
                     {/* Üst Başlık & Araçlar */}
-                    <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
                       <div>
                         <h2
-                          className="text-2xl font-bold tracking-tight"
+                          className="text-xl font-bold tracking-tight sm:text-2xl"
                           style={{ color: 'var(--text)' }}
                         >
                           {plan.baslik || 'Çalışma Takvimim'}
                         </h2>
                         <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
                           {plan.gunluk_plan.length} çalışma günü · toplam{' '}
-                          {dakikaFormatla(toplamPlanlananDk)} · odaktaki blok canlı vurgulanır
+                          {dakikaFormatla(toplamPlanlananDk)}
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                         {/* Görünüm Seçici */}
                         <div
-                          className="inline-flex rounded-xl border p-1 text-xs"
+                          className="grid grid-cols-2 rounded-xl border p-1 text-xs sm:inline-flex"
                           style={{
                             borderColor: 'var(--line)',
                             backgroundColor: 'var(--surface)',
@@ -1890,7 +1911,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setTakvimGorunumu('sutun')}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
+                            className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 font-semibold sm:py-1.5"
                             style={{
                               backgroundColor:
                                 takvimGorunumu === 'sutun'
@@ -1906,7 +1927,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setTakvimGorunumu('liste')}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
+                            className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 font-semibold sm:py-1.5"
                             style={{
                               backgroundColor:
                                 takvimGorunumu === 'liste'
@@ -1921,53 +1942,55 @@ export default function App() {
                           </button>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setDuzenlemeAcik((v) => !v)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
-                          style={{
-                            borderColor: 'var(--line)',
-                            backgroundColor: 'var(--surface)',
-                            color: 'var(--text)',
-                          }}
-                        >
-                          <SlidersHorizontal className="h-3.5 w-3.5" />
-                          Saat / Ders Ayarı
-                          {duzenlemeAcik ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </button>
+                        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                          <button
+                            type="button"
+                            onClick={() => setDuzenlemeAcik((v) => !v)}
+                            className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
+                            style={{
+                              borderColor: 'var(--line)',
+                              backgroundColor: 'var(--surface)',
+                              color: 'var(--text)',
+                            }}
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                            <span>Saat / Ders</span>
+                            {duzenlemeAcik ? (
+                              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setIcsModalAcik(true)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
-                          style={{
-                            borderColor: 'var(--line)',
-                            backgroundColor: 'var(--surface)',
-                            color: 'var(--text)',
-                          }}
-                        >
-                          <CalendarPlus
-                            className="h-3.5 w-3.5"
-                            style={{ color: 'var(--c1)' }}
-                          />
-                          Takvime Aktar
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => setIcsModalAcik(true)}
+                            className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
+                            style={{
+                              borderColor: 'var(--line)',
+                              backgroundColor: 'var(--surface)',
+                              color: 'var(--text)',
+                            }}
+                          >
+                            <CalendarPlus
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: 'var(--c1)' }}
+                            />
+                            <span>.ics Aktar</span>
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={handleYenidenDengele}
-                          disabled={dengeleniyor || kredi === 0}
-                          className="au-btn-primary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
-                          />
-                          {dengeleniyor ? 'Dengeleniyor...' : 'Yeniden Dengele'}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={handleYenidenDengele}
+                            disabled={dengeleniyor || kredi === 0}
+                            className="au-btn-primary col-span-2 inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-1 sm:min-h-0"
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 shrink-0 ${dengeleniyor ? 'animate-spin' : ''}`}
+                            />
+                            {dengeleniyor ? 'Dengeleniyor...' : 'Yeniden Dengele'}
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -1994,22 +2017,24 @@ export default function App() {
                           {dersler.map((d) => (
                             <div
                               key={d.id}
-                              className="flex items-center gap-2 rounded-xl border p-2.5"
+                              className="flex flex-col gap-2 rounded-xl border p-3 sm:flex-row sm:items-center sm:p-2.5"
                               style={{
                                 borderColor: 'var(--line)',
                                 backgroundColor: 'var(--surface-subtle)',
                               }}
                             >
-                              <i
-                                className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                style={{ backgroundColor: dersRengiAl(d.ad) }}
-                              />
-                              <input
-                                type="text"
-                                value={d.ad}
-                                onChange={(e) => dersGuncelle(d.id, 'ad', e.target.value)}
-                                className="au-input min-w-0 flex-1 rounded-lg px-2 py-1 text-xs font-semibold"
-                              />
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <i
+                                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: dersRengiAl(d.ad) }}
+                                />
+                                <input
+                                  type="text"
+                                  value={d.ad}
+                                  onChange={(e) => dersGuncelle(d.id, 'ad', e.target.value)}
+                                  className="au-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                                />
+                              </div>
                               <input
                                 type="date"
                                 min={bugunIso}
@@ -2018,7 +2043,7 @@ export default function App() {
                                 onChange={(e) =>
                                   dersGuncelle(d.id, 'sinav_tarihi', e.target.value)
                                 }
-                                className="au-input rounded-lg px-2 py-1 text-xs"
+                                className="au-input w-full rounded-lg px-2.5 py-1.5 text-xs sm:w-auto"
                               />
                             </div>
                           ))}
@@ -2081,7 +2106,7 @@ export default function App() {
                             return (
                               <div
                                 key={gun.tarih}
-                                className="au-card flex min-h-[250px] flex-col p-3"
+                                className="au-card flex min-h-0 flex-col p-3.5 sm:min-h-[220px] sm:p-3 lg:min-h-[250px]"
                                 style={{
                                   outline: bugunMu ? '2px solid var(--c1)' : 'none',
                                   outlineOffset: '2px',
@@ -2153,10 +2178,10 @@ export default function App() {
                                                 setAktifSekme('bugun')
                                               }}
                                               title="Bu bloğa Pomodoro ile odaklan"
-                                              className="cursor-pointer rounded p-0.5 opacity-70 transition hover:opacity-100"
+                                              className="-m-1 cursor-pointer rounded-md p-1.5 opacity-80 transition hover:opacity-100"
                                               style={{ color: renk }}
                                             >
-                                              <Play className="h-3 w-3 fill-current" />
+                                              <Play className="h-3.5 w-3.5 fill-current" />
                                             </button>
                                           )}
                                         </div>
@@ -2311,7 +2336,10 @@ export default function App() {
                   </p>
                 </div>
 
-                <form onSubmit={handlePlanOlustur} className="au-card au-shine space-y-5 p-6">
+                <form
+                  onSubmit={handlePlanOlustur}
+                  className="au-card au-shine space-y-5 p-4 sm:p-6"
+                >
                   {/* Plan Başlığı */}
                   <div>
                     <label
@@ -2400,12 +2428,15 @@ export default function App() {
                                 />
                               </div>
 
-                              {/* Zorluk Noktaları + Sil */}
+                              {/* Zorluk Seçici + Sil (Telefonlarda Rahat Dokunulan 32px Düğmeler) */}
                               <div className="flex items-center justify-between gap-2 sm:col-span-3 sm:justify-end">
-                                <div
-                                  className="flex items-center gap-1.5"
-                                  title={`Zorluk: ${ders.zorluk}/5`}
-                                >
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className="mr-1 text-xs font-medium sm:hidden"
+                                    style={{ color: 'var(--muted)' }}
+                                  >
+                                    Zorluk:
+                                  </span>
                                   {[1, 2, 3, 4, 5].map((seviye) => {
                                     const dolu = seviye <= ders.zorluk
                                     return (
@@ -2416,12 +2447,16 @@ export default function App() {
                                           dersGuncelle(ders.id, 'zorluk', seviye)
                                         }
                                         aria-label={`Zorluk ${seviye}`}
-                                        className="h-4 w-4 cursor-pointer rounded-full transition hover:scale-125"
+                                        title={`Zorluk ${seviye}/5`}
+                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[11px] font-bold transition sm:h-5 sm:w-5 sm:text-[10px]"
                                         style={{
                                           border: `1.5px solid ${renk}`,
                                           backgroundColor: dolu ? renk : 'transparent',
+                                          color: dolu ? '#ffffff' : 'var(--muted)',
                                         }}
-                                      />
+                                      >
+                                        <span className="sm:hidden">{seviye}</span>
+                                      </button>
                                     )
                                   })}
                                 </div>
@@ -2432,7 +2467,7 @@ export default function App() {
                                     onClick={() => dersSil(ders.id)}
                                     aria-label="Dersi sil"
                                     title="Dersi sil"
-                                    className="cursor-pointer rounded-lg p-1.5 transition hover:text-rose-500"
+                                    className="cursor-pointer rounded-lg p-2 transition hover:text-rose-500 sm:p-1.5"
                                     style={{ color: 'var(--muted)' }}
                                   >
                                     <Trash2 className="h-4 w-4" />
@@ -2727,11 +2762,59 @@ export default function App() {
         </div>
       )}
 
+      {/* MOBİL ALT UYGULAMA MENÜSÜ (iOS / Android Alt Dock) */}
+      <nav
+        aria-label="Mobil alt menü"
+        className="au-bottom-dock fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 px-1 pt-1.5 md:hidden"
+      >
+        {MENULER.map(({ id, mobilEtiket, Ikon }) => {
+          const aktif = aktifSekme === id
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setHata('')
+                setDengelemeUyarisi('')
+                setAktifSekme(id)
+              }}
+              className="relative flex min-h-[52px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1 transition"
+              style={{
+                color: aktif ? 'var(--text)' : 'var(--muted)',
+              }}
+            >
+              <span
+                className="flex h-7 w-10 items-center justify-center rounded-full transition"
+                style={{
+                  backgroundColor: aktif
+                    ? 'color-mix(in srgb, var(--c1) 18%, transparent)'
+                    : 'transparent',
+                }}
+              >
+                <Ikon
+                  className="h-4 w-4"
+                  style={{ color: aktif ? 'var(--c1)' : 'currentColor' }}
+                />
+              </span>
+              <span className="max-w-full truncate text-[10px] leading-tight font-semibold">
+                {mobilEtiket}
+              </span>
+              {id === 'pomodoro' && pomoCalisiyor && (
+                <i
+                  className="au-blink absolute top-1.5 right-3 h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--c1)' }}
+                />
+              )}
+            </button>
+          )
+        })}
+      </nav>
+
       {/* Alt Bildirim Çubuğu (Toast) */}
       {bildirim && (
         <div
           role="status"
-          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-xl"
+          className="fixed bottom-20 left-3 right-3 z-50 mx-auto max-w-sm rounded-xl px-4 py-2.5 text-center text-xs font-semibold shadow-xl md:right-auto md:bottom-6 md:left-1/2 md:w-auto md:-translate-x-1/2"
           style={{
             backgroundColor: 'var(--text)',
             color: 'var(--bg)',

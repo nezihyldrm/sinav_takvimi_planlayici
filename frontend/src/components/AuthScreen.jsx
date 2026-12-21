@@ -68,7 +68,7 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center px-4 py-12">
+    <div className="relative flex min-h-[100dvh] items-center justify-center px-4 pt-16 pb-10 sm:py-12">
       {/* Aurora v2 Arka Plan Işık Küreleri */}
       <div className="au-ambient">
         <i className="orb orb-1" />
@@ -156,7 +156,7 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
         </div>
 
         {/* Aurora v2 Cam Kart */}
-        <div className="au-card au-shine p-6">
+        <div className="au-card au-shine p-5 sm:p-6">
           {/* Sekmeler */}
           <div
             className="mb-5 grid grid-cols-2 gap-1 rounded-xl p-1"

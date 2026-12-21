@@ -111,7 +111,7 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onKapat}
     >
       <div
@@ -119,8 +119,11 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="takvim-indir-baslik"
-        className="au-card au-shine w-full max-w-lg p-6 shadow-2xl"
-        style={{ backgroundColor: 'var(--surface-solid)' }}
+        className="au-card au-shine max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+        style={{
+          backgroundColor: 'var(--surface-solid)',
+          paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-start justify-between gap-3">

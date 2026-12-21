@@ -73,7 +73,7 @@ export default function PomodoroKart({
 
   return (
     <section
-      className="au-card au-shine flex flex-col items-center justify-between p-6 text-center"
+      className="au-card au-shine flex flex-col items-center justify-between p-5 text-center sm:p-6"
       style={{ '--pc': halkaRengi }}
     >
       {!aktifGorev ? (
@@ -220,13 +220,13 @@ export default function PomodoroKart({
           </div>
 
           {/* Kontrol Düğmeleri */}
-          <div className="mt-4 flex items-center justify-center gap-3">
+          <div className="mt-4 flex items-center justify-center gap-3.5">
             <button
               type="button"
               onClick={onSifirla}
               aria-label="Sayacı sıfırla"
               title="Sayacı sıfırla"
-              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
               style={{
                 borderColor: 'var(--line)',
                 backgroundColor: 'var(--surface-subtle)',
@@ -241,7 +241,7 @@ export default function PomodoroKart({
               onClick={onBaslatDuraklat}
               aria-label={calisiyor ? 'Duraklat' : 'Başlat'}
               title={calisiyor ? 'Duraklat' : 'Başlat'}
-              className="au-btn-primary flex h-13 w-13 cursor-pointer items-center justify-center rounded-full transition hover:scale-105"
+              className="au-btn-primary flex h-14 w-14 cursor-pointer items-center justify-center rounded-full transition hover:scale-105"
             >
               {calisiyor ? (
                 <Pause className="h-5 w-5" />
@@ -255,7 +255,7 @@ export default function PomodoroKart({
               onClick={onAsamaAtla}
               aria-label="Sonraki aşamaya geç"
               title="Sonraki aşamaya geç"
-              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
               style={{
                 borderColor: 'var(--line)',
                 backgroundColor: 'var(--surface-subtle)',

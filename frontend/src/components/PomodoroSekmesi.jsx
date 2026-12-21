@@ -58,13 +58,13 @@ export default function PomodoroSekmesi({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* SOL SÜTUN: GENİŞ ODAK SAYACI */}
       <section
-        className="au-card au-shine flex flex-col items-center justify-between p-6 text-center sm:p-8 lg:col-span-7"
+        className="au-card au-shine flex flex-col items-center justify-between p-5 text-center sm:p-8 lg:col-span-7"
         style={{ '--pc': halkaRengi }}
       >
         {/* Üst Satır: Aşama Hapları + Ayarlar Kısayolu */}
-        <div className="mb-4 flex w-full flex-wrap items-center justify-between gap-2">
+        <div className="mb-4 flex w-full flex-col items-stretch gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div
-            className="inline-flex rounded-xl p-1"
+            className="grid w-full grid-cols-3 rounded-xl p-1 sm:inline-flex sm:w-auto"
             style={{ backgroundColor: 'var(--surface-subtle)' }}
           >
             {Object.entries(POMODORO_ASAMA_ETIKETLERI).map(([id, etiket]) => {
@@ -74,7 +74,7 @@ export default function PomodoroSekmesi({
                   key={id}
                   type="button"
                   onClick={() => onAsamaSec(id)}
-                  className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                  className="cursor-pointer rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:px-3 sm:py-1.5"
                   style={
                     secili
                       ? {
@@ -95,7 +95,7 @@ export default function PomodoroSekmesi({
           <button
             type="button"
             onClick={onAyarlaraGit}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:opacity-90"
+            className="inline-flex cursor-pointer items-center justify-center gap-1.5 self-end rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:opacity-90 sm:self-auto"
             style={{
               borderColor: 'var(--line)',
               backgroundColor: 'var(--surface-subtle)',
@@ -109,7 +109,7 @@ export default function PomodoroSekmesi({
 
         {/* Büyük Dairesel Sayaç */}
         <div
-          className="relative my-2 rounded-full p-3"
+          className="relative my-1 rounded-full p-2.5 sm:my-2 sm:p-3"
           style={{
             background:
               'radial-gradient(circle, color-mix(in srgb, var(--pc) 18%, transparent), transparent 68%)',
@@ -117,9 +117,7 @@ export default function PomodoroSekmesi({
         >
           <svg
             viewBox={`0 0 ${boyut} ${boyut}`}
-            width={boyut}
-            height={boyut}
-            className="-rotate-90 block"
+            className="h-[214px] w-[214px] -rotate-90 block sm:h-[246px] sm:w-[246px]"
           >
             <circle
               cx={boyut / 2}
@@ -148,7 +146,7 @@ export default function PomodoroSekmesi({
 
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5">
             <strong
-              className="font-mono-num text-5xl font-medium tracking-tight"
+              className="font-mono-num text-4xl font-medium tracking-tight sm:text-5xl"
               style={{ color: 'var(--text)' }}
             >
               {sureFormatla(kalanSn)}
@@ -196,60 +194,62 @@ export default function PomodoroSekmesi({
         )}
 
         {/* Ana Kontroller */}
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={onSifirla}
-            aria-label="Sayacı sıfırla"
-            title="Sayacı sıfırla"
-            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
-            style={{
-              borderColor: 'var(--line)',
-              backgroundColor: 'var(--surface-subtle)',
-              color: 'var(--text)',
-            }}
-          >
-            <RotateCcw className="h-4 w-4" />
-          </button>
+        <div className="mt-6 flex flex-col items-center gap-3">
+          <div className="flex items-center justify-center gap-3.5">
+            <button
+              type="button"
+              onClick={onSifirla}
+              aria-label="Sayacı sıfırla"
+              title="Sayacı sıfırla"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
+              style={{
+                borderColor: 'var(--line)',
+                backgroundColor: 'var(--surface-subtle)',
+                color: 'var(--text)',
+              }}
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
 
-          <button
-            type="button"
-            onClick={onBaslatDuraklat}
-            className="au-btn-primary inline-flex h-13 cursor-pointer items-center justify-center gap-2 rounded-full px-7 text-sm font-bold"
-          >
-            {calisiyor ? (
-              <>
-                <Pause className="h-4 w-4" />
-                Duraklat
-              </>
-            ) : (
-              <>
-                <Play className="h-4 w-4 fill-current" />
-                Başlat
-              </>
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={onBaslatDuraklat}
+              className="au-btn-primary inline-flex h-13 cursor-pointer items-center justify-center gap-2 rounded-full px-7 text-sm font-bold"
+            >
+              {calisiyor ? (
+                <>
+                  <Pause className="h-4 w-4" />
+                  Duraklat
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4 fill-current" />
+                  Başlat
+                </>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={onAsamaAtla}
-            aria-label="Sonraki aşamaya geç"
-            title="Sonraki aşamaya geç"
-            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
-            style={{
-              borderColor: 'var(--line)',
-              backgroundColor: 'var(--surface-subtle)',
-              color: 'var(--text)',
-            }}
-          >
-            <SkipForward className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={onAsamaAtla}
+              aria-label="Sonraki aşamaya geç"
+              title="Sonraki aşamaya geç"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition hover:scale-105"
+              style={{
+                borderColor: 'var(--line)',
+                backgroundColor: 'var(--surface-subtle)',
+                color: 'var(--text)',
+              }}
+            >
+              <SkipForward className="h-4 w-4" />
+            </button>
+          </div>
 
           {aktifGorev && !aktifGorev.tamamlandi && (
             <button
               type="button"
               onClick={() => onGorevTamamla(aktifGorev.id, false)}
-              className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition hover:opacity-90"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition hover:opacity-90"
               style={{
                 borderColor: 'var(--line)',
                 backgroundColor: 'var(--surface-subtle)',

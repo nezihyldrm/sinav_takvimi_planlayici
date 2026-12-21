@@ -97,7 +97,7 @@ export default function AyarlarSekmesi({
         {/* SOL SÜTUN: GÖRÜNÜM + HESAP & KREDİ */}
         <div className="space-y-4 lg:col-span-6">
           {/* 1. GÖRÜNÜM & TEMA */}
-          <section className="au-card au-shine space-y-5 p-5 sm:p-6">
+          <section className="au-card au-shine space-y-5 p-4 sm:p-6">
             <h3
               className="flex items-center gap-2 text-base font-bold"
               style={{ color: 'var(--text)' }}
@@ -189,24 +189,27 @@ export default function AyarlarSekmesi({
           </section>
 
           {/* 2. HESAP & KREDİ */}
-          <section className="au-card space-y-4 p-5 sm:p-6">
+          <section className="au-card space-y-4 p-4 sm:p-6">
             <h3 className="text-base font-bold" style={{ color: 'var(--text)' }}>
               Hesap & Haftalık Kredi
             </h3>
 
             <div className="space-y-2.5">
               <div
-                className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-3 text-xs"
                 style={{
                   borderColor: 'var(--line)',
                   backgroundColor: 'var(--surface-subtle)',
                 }}
               >
-                <span className="inline-flex items-center gap-2" style={{ color: 'var(--muted)' }}>
+                <span
+                  className="inline-flex shrink-0 items-center gap-2"
+                  style={{ color: 'var(--muted)' }}
+                >
                   <Mail className="h-3.5 w-3.5" style={{ color: 'var(--c1)' }} />
                   E-posta
                 </span>
-                <strong className="truncate" style={{ color: 'var(--text)' }}>
+                <strong className="min-w-0 truncate" style={{ color: 'var(--text)' }}>
                   {email}
                 </strong>
               </div>
@@ -262,7 +265,7 @@ export default function AyarlarSekmesi({
         </div>
 
         {/* SAĞ SÜTUN: POMODORO AYARLARI */}
-        <section className="au-card au-shine space-y-5 p-5 sm:p-6 lg:col-span-6">
+        <section className="au-card au-shine space-y-5 p-4 sm:p-6 lg:col-span-6">
           <div className="flex items-center justify-between">
             <h3
               className="flex items-center gap-2 text-base font-bold"
