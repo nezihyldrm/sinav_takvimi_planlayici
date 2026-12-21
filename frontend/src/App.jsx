@@ -602,28 +602,42 @@ export default function App() {
     } else {
       setPomoCalisiyor(false)
       setPomoAsama('odak')
-      setPomoKalanSn(asamaSuresiSn('odak', ayarlar))
+      const tamamlanan = gorev && !gorev.tamamlandi ? sayilar[gorev.id] || 0 : 0
+      setPomoKalanSn(asamaSuresiSn('odak', ayarlar, gorev?.tamamlandi ? null : gorev, tamamlanan))
       bildirimFn('Mola bitti! Sıradaki odak seansına hazırsın.')
     }
   }, [])
 
+  // Date.now() tabanlı zamanlayıcı: telefon ekranı kilitlense veya sekme arka plana geçse bile sapma yapmaz
   useEffect(() => {
     if (!pomoCalisiyor) return
 
-    let kalan = pomoKalanSn
+    const bitisZamaniMs = Date.now() + pomoKalanSn * 1000
+    let bitti = false
 
-    const interval = setInterval(() => {
-      kalan -= 1
+    const guncelle = () => {
+      if (bitti) return
+      const kalan = Math.ceil((bitisZamaniMs - Date.now()) / 1000)
       if (kalan <= 0) {
+        bitti = true
         clearInterval(interval)
         setPomoKalanSn(0)
         asamaTamamla()
       } else {
         setPomoKalanSn(kalan)
       }
-    }, 1000)
+    }
 
-    return () => clearInterval(interval)
+    const interval = setInterval(guncelle, 500)
+    const gorunurlukDegisti = () => {
+      if (document.visibilityState === 'visible') guncelle()
+    }
+    document.addEventListener('visibilitychange', gorunurlukDegisti)
+
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', gorunurlukDegisti)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pomoCalisiyor, pomoAsama, aktifGorev?.id, asamaTamamla])
 
@@ -640,7 +654,8 @@ export default function App() {
   const goreveOdakla = (gorev) => {
     setAktifGorevId(gorev.id)
     setPomoAsama('odak')
-    setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
+    const oncekiSeans = pomoSayilari[gorev.id] || 0
+    setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari, gorev, oncekiSeans))
     setPomoCalisiyor(true)
     kisaBildirimGoster(`▶ "${gorev.konu}" için Pomodoro başlatıldı`)
   }
@@ -654,7 +669,8 @@ export default function App() {
         (alan === 'kisaMolaDk' && pomoAsama === 'kisa') ||
         (alan === 'uzunMolaDk' && pomoAsama === 'uzun')
       ) {
-        setPomoKalanSn(asamaSuresiSn(pomoAsama, guncel))
+        const onceki = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
+        setPomoKalanSn(asamaSuresiSn(pomoAsama, guncel, aktifGorev, onceki))
       }
     }
   }
@@ -663,7 +679,8 @@ export default function App() {
     const varsayilan = { ...VARSAYILAN_POMO_AYARLARI }
     setPomoAyarlari(varsayilan)
     if (!pomoCalisiyor) {
-      setPomoKalanSn(asamaSuresiSn(pomoAsama, varsayilan))
+      const onceki = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
+      setPomoKalanSn(asamaSuresiSn(pomoAsama, varsayilan, aktifGorev, onceki))
     }
     kisaBildirimGoster('Pomodoro ayarları varsayılana döndürüldü.')
   }
@@ -671,7 +688,8 @@ export default function App() {
   const pomoAsamaSec = (yeniAsama) => {
     setPomoCalisiyor(false)
     setPomoAsama(yeniAsama)
-    setPomoKalanSn(asamaSuresiSn(yeniAsama, pomoAyarlari))
+    const onceki = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
+    setPomoKalanSn(asamaSuresiSn(yeniAsama, pomoAyarlari, aktifGorev, onceki))
   }
 
   const dersEkle = () => {
@@ -1174,7 +1192,13 @@ export default function App() {
 
   const ilkSinav = yaklasanSinavlar[0] || null
   const digerSinavlar = yaklasanSinavlar.slice(1)
-  const pomoToplamSn = asamaSuresiSn(pomoAsama, pomoAyarlari)
+  const aktifGorevTamamlananSeans = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
+  const pomoToplamSn = asamaSuresiSn(
+    pomoAsama,
+    pomoAyarlari,
+    aktifGorev,
+    aktifGorevTamamlananSeans
+  )
   const pomoYuzde =
     pomoToplamSn > 0 ? Math.round((1 - pomoKalanSn / pomoToplamSn) * 100) : 0
   const bekleyenGorevler = tumGorevler.filter((g) => !g.tamamlandi)
@@ -1672,7 +1696,14 @@ export default function App() {
                         onBaslatDuraklat={() => setPomoCalisiyor((c) => !c)}
                         onSifirla={() => {
                           setPomoCalisiyor(false)
-                          setPomoKalanSn(asamaSuresiSn(pomoAsama, pomoAyarlari))
+                          setPomoKalanSn(
+                            asamaSuresiSn(
+                              pomoAsama,
+                              pomoAyarlari,
+                              aktifGorev,
+                              aktifGorevTamamlananSeans
+                            )
+                          )
                         }}
                         onAsamaAtla={() =>
                           pomoAsamaSec(pomoAsama === 'odak' ? 'kisa' : 'odak')
@@ -2307,7 +2338,14 @@ export default function App() {
                 onBaslatDuraklat={() => setPomoCalisiyor((c) => !c)}
                 onSifirla={() => {
                   setPomoCalisiyor(false)
-                  setPomoKalanSn(asamaSuresiSn(pomoAsama, pomoAyarlari))
+                  setPomoKalanSn(
+                    asamaSuresiSn(
+                      pomoAsama,
+                      pomoAyarlari,
+                      aktifGorev,
+                      aktifGorevTamamlananSeans
+                    )
+                  )
                 }}
                 onAsamaAtla={() =>
                   pomoAsamaSec(pomoAsama === 'odak' ? 'kisa' : 'odak')

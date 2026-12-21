@@ -43,16 +43,28 @@ export function pomoAyarlariniKaydet(ayarlar) {
   }
 }
 
-export function asamaSuresiSn(asama, ayarlar = VARSAYILAN_POMO_AYARLARI) {
+export function asamaSuresiSn(
+  asama,
+  ayarlar = VARSAYILAN_POMO_AYARLARI,
+  aktifGorev = null,
+  tamamlananSeans = 0
+) {
   if (asama === 'kisa') return ayarlar.kisaMolaDk * 60
   if (asama === 'uzun') return ayarlar.uzunMolaDk * 60
+  if (aktifGorev && Number(aktifGorev.sure_dk) > 0) {
+    const kalanBlokDk = Math.max(
+      1,
+      Number(aktifGorev.sure_dk) - (Number(tamamlananSeans) || 0) * ayarlar.odakDk
+    )
+    return Math.min(ayarlar.odakDk, kalanBlokDk) * 60
+  }
   return ayarlar.odakDk * 60
 }
 
 export function pomodoroToplamHesapla(sureDk, odakDk = 25) {
   const blokDk = Number(sureDk) || 30
   const seansDk = Math.max(5, Number(odakDk) || 25)
-  return Math.max(1, Math.round(blokDk / seansDk))
+  return Math.max(1, Math.ceil(blokDk / seansDk))
 }
 
 export function sureFormatla(saniye) {

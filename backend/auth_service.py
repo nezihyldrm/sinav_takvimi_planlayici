@@ -209,11 +209,17 @@ def plani_kaydet_ve_kredi_dus(
             json=payload,
             timeout=15,
         )
+    except requests.Timeout:
+        logger.exception("Atomik plan kaydı sırasında Supabase zaman aşımı.")
+        raise HTTPException(
+            status_code=504,
+            detail="Kayıt işlemi zaman aşımına uğradı. Tekrar denemeden önce sayfayı yenileyip planının oluşup oluşmadığını kontrol et.",
+        )
     except requests.RequestException:
         logger.exception("Atomik plan kaydı sırasında Supabase bağlantı hatası.")
         raise HTTPException(
             status_code=503,
-            detail="Plan veritabanına kaydedilirken bağlantı hatası oluştu; kredin düşülmedi.",
+            detail="Plan veritabanına kaydedilirken bağlantı hatası oluştu. Lütfen sayfayı yenileyip tekrar dene.",
         )
 
     if resp.status_code != 200:

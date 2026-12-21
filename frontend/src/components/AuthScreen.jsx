@@ -220,6 +220,7 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label
+                htmlFor="auth-email"
                 className="mb-1.5 block text-xs font-semibold"
                 style={{ color: 'var(--muted)' }}
               >
@@ -231,6 +232,7 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
                   style={{ color: 'var(--muted)' }}
                 />
                 <input
+                  id="auth-email"
                   type="email"
                   required
                   autoComplete="email"
@@ -244,6 +246,7 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
 
             <div>
               <label
+                htmlFor="auth-password"
                 className="mb-1.5 block text-xs font-semibold"
                 style={{ color: 'var(--muted)' }}
               >
@@ -255,6 +258,7 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
                   style={{ color: 'var(--muted)' }}
                 />
                 <input
+                  id="auth-password"
                   type="password"
                   required
                   minLength={6}

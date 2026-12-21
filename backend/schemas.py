@@ -119,12 +119,25 @@ class YenidenDengeleIstegi(BaseModel):
     gunluk_saat: float = Field(..., ge=0.5, le=10.0)
     tamamlanmayan_konular: list[str] = Field(
         default_factory=list,
-        description="Yetişmeyen veya kaçırılan ders/konu listesi",
+        max_length=15,
+        description="Yetişmeyen veya kaçırılan ders/konu listesi (en fazla 15 öğe)",
     )
     not_aciklama: str = Field(
         default="Bugün çalışamadım, kalan günlere dengeli şekilde dağıt.",
         max_length=500,
     )
+
+    @field_validator("tamamlanmayan_konular", mode="before")
+    @classmethod
+    def tamamlanmayan_konulari_sinirla(cls, v: object) -> list[str]:
+        if not isinstance(v, list):
+            return []
+        temiz: list[str] = []
+        for oge in v[:15]:
+            metin = str(oge).strip()[:160]
+            if metin:
+                temiz.append(metin)
+        return temiz
 
     @field_validator("baslik", mode="before")
     @classmethod

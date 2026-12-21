@@ -17,6 +17,7 @@ frontend/dist/
 # Sadece yerel rehber, kişisel notlar ve geçici ekran görüntüleri
 donemlik-proje-rehberi.md
 yol-haritasi.md
+QA_INCELEME_RAPORU.md
 /*.png
 /*.html
 
