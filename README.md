@@ -1,5 +1,7 @@
 # Sınav Takvimi Planlayıcı
 
+**Canlı Demo:** https://sinavtakvimiplanlayici.vercel.app
+
 Yapay zeka (Google Gemini) destekli, öğrencilerin sınav tarihlerine ve ders zorluklarına göre gün gün Pomodoro çalışma programı oluşturan, planları ve ilerlemeyi veritabanında kalıcı olarak saklayan, takvim uygulamalarına (`.ics`) aktaran ve yetişmeyen konuları akıllıca yeniden dengeleyen mikro-SaaS web uygulaması.
 
 > SUBÜ Artek LLM Dönemlik Proje çalışması kapsamında geliştirilmektedir.
