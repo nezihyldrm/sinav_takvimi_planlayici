@@ -97,9 +97,21 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
     }
   }
 
+  const seciliStil = {
+    backgroundColor: 'color-mix(in srgb, var(--c1) 18%, var(--surface))',
+    borderColor: 'color-mix(in srgb, var(--c1) 50%, transparent)',
+    color: 'var(--text)',
+  }
+
+  const normalStil = {
+    backgroundColor: 'var(--surface-subtle)',
+    borderColor: 'var(--line)',
+    color: 'var(--muted)',
+  }
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       onClick={onKapat}
     >
       <div
@@ -107,19 +119,30 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="takvim-indir-baslik"
-        className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+        className="au-card au-shine w-full max-w-lg p-6 shadow-2xl"
+        style={{ backgroundColor: 'var(--surface-solid)' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+            <div
+              className="flex h-10 w-10 items-center justify-center rounded-xl"
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--c1) 15%, transparent)',
+                color: 'var(--c1)',
+              }}
+            >
               <CalendarPlus className="h-5 w-5" />
             </div>
             <div>
-              <h3 id="takvim-indir-baslik" className="text-base font-bold text-slate-900">
+              <h3
+                id="takvim-indir-baslik"
+                className="text-base font-bold"
+                style={{ color: 'var(--text)' }}
+              >
                 Takvime Aktar (.ics)
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
                 Google Calendar, Apple Takvim ve Outlook uyumlu
               </p>
             </div>
@@ -130,7 +153,8 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
             type="button"
             onClick={onKapat}
             aria-label="Takvime aktar penceresini kapat"
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="cursor-pointer rounded-lg p-1.5 transition hover:opacity-80 focus:outline-none focus:ring-2"
+            style={{ color: 'var(--muted)' }}
           >
             <X className="h-5 w-5" />
           </button>
@@ -141,9 +165,10 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
           <div>
             <label
               htmlFor="ics-baslangic-saati"
-              className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+              className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold"
+              style={{ color: 'var(--muted)' }}
             >
-              <Clock className="h-3.5 w-3.5 text-indigo-600" />
+              <Clock className="h-3.5 w-3.5" style={{ color: 'var(--c1)' }} />
               Günlük Çalışmaya Başlama Saati
             </label>
             <div className="flex flex-wrap items-center gap-2">
@@ -152,7 +177,7 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
                 type="time"
                 value={baslangicSaati}
                 onChange={(e) => setBaslangicSaati(e.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                className="au-input rounded-xl px-3 py-2 text-sm font-semibold"
               />
               <div className="flex flex-wrap gap-1.5">
                 {HIZLI_SAATLER.map((s) => (
@@ -160,11 +185,8 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
                     key={s.deger}
                     type="button"
                     onClick={() => setBaslangicSaati(s.deger)}
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                      baslangicSaati === s.deger
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                    }`}
+                    className="cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition"
+                    style={baslangicSaati === s.deger ? seciliStil : normalStil}
                   >
                     {s.etiket}
                   </button>
@@ -175,8 +197,11 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
 
           {/* Kısa Pomodoro Molası */}
           <div>
-            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-              <Coffee className="h-3.5 w-3.5 text-indigo-600" />
+            <label
+              className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold"
+              style={{ color: 'var(--muted)' }}
+            >
+              <Coffee className="h-3.5 w-3.5" style={{ color: 'var(--c1)' }} />
               Seanslar Arası Kısa Mola
             </label>
             <div className="grid grid-cols-4 gap-2">
@@ -185,11 +210,8 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
                   key={dk}
                   type="button"
                   onClick={() => setKisaMolaDk(dk)}
-                  className={`rounded-xl border py-2 text-xs font-semibold transition ${
-                    kisaMolaDk === dk
-                      ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
+                  className="cursor-pointer rounded-xl border py-2 text-xs font-semibold transition"
+                  style={kisaMolaDk === dk ? seciliStil : normalStil}
                 >
                   {dk} dk
                 </button>
@@ -200,10 +222,10 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
           {/* Uzun Mola */}
           <div>
             <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700">
+              <label className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
                 Uzun Saatler İçin Uzun Mola
               </label>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
                 Her ~90 dk çalışmadan sonra otomatik verilir
               </span>
             </div>
@@ -213,11 +235,8 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
                   key={dk}
                   type="button"
                   onClick={() => setUzunMolaDk(dk)}
-                  className={`rounded-xl border py-2 text-xs font-semibold transition ${
-                    uzunMolaDk === dk
-                      ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
+                  className="cursor-pointer rounded-xl border py-2 text-xs font-semibold transition"
+                  style={uzunMolaDk === dk ? seciliStil : normalStil}
                 >
                   {dk} dk
                 </button>
@@ -226,13 +245,20 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
           </div>
 
           {/* Pomodoro Seçenekleri */}
-          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs">
-            <label className="flex cursor-pointer items-center gap-2.5 text-slate-700">
+          <div
+            className="space-y-2 rounded-xl border p-3.5 text-xs"
+            style={{
+              backgroundColor: 'var(--surface-subtle)',
+              borderColor: 'var(--line)',
+            }}
+          >
+            <label className="flex cursor-pointer items-center gap-2.5">
               <input
                 type="checkbox"
                 checked={uzunBloklariBol}
                 onChange={(e) => setUzunBloklariBol(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 accent-indigo-600"
+                className="h-4 w-4 rounded"
+                style={{ accentColor: 'var(--c1)' }}
               />
               <span>
                 <strong>70+ dk uzun dersleri iki Pomodoro seansına böl</strong> (araya kısa mola
@@ -240,25 +266,33 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
               </span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2.5 text-slate-700">
+            <label className="flex cursor-pointer items-center gap-2.5">
               <input
                 type="checkbox"
                 checked={tamamlananlariAtla}
                 onChange={(e) => setTamamlananlariAtla(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 accent-indigo-600"
+                className="h-4 w-4 rounded"
+                style={{ accentColor: 'var(--c1)' }}
               />
               <span>Tamamladığım (tik attığım) görevleri takvime ekleme</span>
             </label>
           </div>
 
           {/* Önizleme Bilgi Kutusu */}
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900">
+          <div
+            className="rounded-xl border px-3.5 py-2.5 text-xs"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--c1) 12%, transparent)',
+              borderColor: 'color-mix(in srgb, var(--c1) 28%, transparent)',
+              color: 'var(--text)',
+            }}
+          >
             Toplam <strong>{onizleme.etkinlikSayisi} çalışma seansı</strong> (15 dk öncesi
             hatırlatma bildirimiyle) takvim dosyası olarak indirilecek.
           </div>
 
           {hata && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700">
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium text-rose-500">
               {hata}
             </div>
           )}
@@ -267,7 +301,7 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
             type="button"
             onClick={handleIndir}
             disabled={onizleme.etkinlikSayisi === 0}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="au-btn-primary flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Download className="h-4 w-4" />
             Takvim Dosyasını İndir (.ics)

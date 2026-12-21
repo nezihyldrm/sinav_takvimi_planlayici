@@ -1,1 +1,206 @@
 @import "tailwindcss";
+
+:root {
+  --c1: #7c6ff6;
+  --c2: #2bb8c9;
+  --c3: #e0749c;
+  --c4: #eab308;
+  --c5: #38bdf8;
+
+  --bg: #eef1fa;
+  --surface: rgba(255, 255, 255, 0.76);
+  --surface-solid: #ffffff;
+  --surface-subtle: rgba(25, 32, 56, 0.035);
+  --text: #131726;
+  --muted: #616982;
+  --line: rgba(25, 32, 56, 0.095);
+  --card-shadow: 0 10px 34px -20px rgba(28, 34, 74, 0.22);
+}
+
+:root.dark {
+  --bg: #090c15;
+  --surface: rgba(255, 255, 255, 0.046);
+  --surface-solid: #131826;
+  --surface-subtle: rgba(255, 255, 255, 0.035);
+  --text: #ebeefa;
+  --muted: #8d95b0;
+  --line: rgba(255, 255, 255, 0.088);
+  --card-shadow: 0 18px 44px -26px rgba(0, 0, 0, 0.68);
+}
+
+html,
+body {
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg);
+  color: var(--text);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Aurora v2 arka plan yumuşak ışık küreleri */
+.au-ambient {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.au-ambient .orb {
+  position: absolute;
+  width: 560px;
+  height: 560px;
+  border-radius: 9999px;
+  filter: blur(115px);
+  animation: auDrift 38s ease-in-out infinite alternate;
+}
+
+.au-ambient .orb-1 {
+  background: var(--c1);
+  top: -230px;
+  left: -130px;
+  opacity: 0.24;
+}
+
+.au-ambient .orb-2 {
+  background: var(--c2);
+  top: -170px;
+  right: -210px;
+  opacity: 0.19;
+  animation-delay: -14s;
+}
+
+.au-ambient .orb-3 {
+  background: var(--c3);
+  bottom: -320px;
+  left: 28%;
+  opacity: 0.11;
+  animation-delay: -24s;
+}
+
+:root.dark .au-ambient .orb-1 {
+  opacity: 0.2;
+}
+
+:root.dark .au-ambient .orb-2 {
+  opacity: 0.15;
+}
+
+:root.dark .au-ambient .orb-3 {
+  opacity: 0.085;
+}
+
+@keyframes auDrift {
+  0% {
+    transform: translate(0, 0);
+  }
+  100% {
+    transform: translate(55px, 45px);
+  }
+}
+
+/* Aurora v2 cam kartlar ve üst kenar ince ışık yansıması */
+.au-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--card-shadow);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+}
+
+.au-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.au-shine::before {
+  content: '';
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--c1) 52%, transparent),
+    color-mix(in srgb, var(--c2) 40%, transparent),
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* İki tonlu Aurora gradyan metin ve butonlar */
+.au-grad-text {
+  background: linear-gradient(125deg, var(--c1) 10%, var(--c2) 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.au-grad-bar {
+  background: linear-gradient(90deg, var(--c1), var(--c2));
+}
+
+.au-btn-primary {
+  background: linear-gradient(135deg, var(--c1), color-mix(in srgb, var(--c1) 62%, var(--c2)));
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--c1) 68%, transparent);
+  transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.2s ease;
+}
+
+.au-btn-primary:hover:not(:disabled) {
+  opacity: 0.94;
+}
+
+.au-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.au-input {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  color: var(--text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.au-input::placeholder {
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+
+.au-input:focus {
+  outline: none;
+  border-color: var(--c1);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c1) 22%, transparent);
+}
+
+/* Pomodoro canlı nabız animasyonları */
+@keyframes auPulseDot {
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--cd, var(--c1)) 28%, transparent);
+  }
+}
+
+.au-dot-live {
+  animation: auPulseDot 1.4s ease-in-out infinite;
+}
+
+@keyframes auBlink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.au-blink {
+  animation: auBlink 1s ease-in-out infinite;
+}
+
+input[type='range'].au-range {
+  accent-color: var(--c1);
+}

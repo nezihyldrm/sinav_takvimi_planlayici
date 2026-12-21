@@ -12,6 +12,8 @@ Yapay zeka (Google Gemini) destekli, öğrencilerin sınav tarihlerine ve ders z
 - **Dinamik Ders & Girdi Korumaları:** Plan başlığı, ders adı, sınav tarihi (geçmiş tarih ve mükerrer ders korumalı), 1–5 arası zorluk derecesi, opsiyonel alt konular ve günlük maksimum çalışma saati ayarı.
 - **Yapılandırılmış Çıktı & Deterministik Son Kontrol:** Google Gemini API + Pydantic şema doğrulaması ve Python son-kontrol katmanı ile 90 dk blok sınırı, sınav günü 30 dk hafif tekrar kuralı ve sınavı biten dersin sonraki günlere taşmaması garanti altına alınır.
 - **Kalıcı Kayıtlar & Geçmiş Planlarım:** Oluşturulan her takvim (`calisma_planlari`) ve tekil çalışma bloğu (`gunluk_gorevler`) PostgreSQL veritabanında saklanır; atılan tikler anında kaydedilir ve eski planlar tekrar açılabilir veya silinebilir.
+- **Aurora v2 Arayüz, Koyu/Açık Mod ve 4 Renk Paleti:** *Bugün · Takvim · Pomodoro · Yeni Plan · Geçmiş · Ayarlar* sekmeli odak merkezli cam arayüz, Koyu/Açık tema desteği ve 4 dengeli renk paleti (*Kuzey Işığı, Safir & Kehribar, Şafak, Zümrüt & İndigo*).
+- **Takvimle Entegre Pomodoro Sayacı:** Her çalışma bloğunun yanından tek tıkla başlatılan, özelleştirilebilir odak/mola sürelerine ve bildirim ziline sahip dahili Pomodoro sayacı; bir bloğun tüm seansları bitince görevi veritabanında otomatik tamamlandı işaretler.
 - **Pomodoro Ritimli Takvime Aktarma (`.ics`):** Seçilebilir günlük başlangıç saati, kısa mola, ~90 dk birikim sonrası otomatik uzun mola ve 15 dk öncesi bildirim alarmıyla Google Calendar, Apple Takvim ve Outlook uyumlu RFC 5545 `.ics` dosyası üretir.
 - **Akıllı Yeniden Dengeleme:** *"Yetişmedi — Yeniden Dengele"* butonu ile tamamlanmayan blokları kalan günlere günlük saat sınırını aşmadan yeniden dağıtır; planda hiçbir değişiklik yoksa gereksiz kredi tüketimini engeller.
 - **Atomik Plan Kaydı & Haftalık Kredi Sayacı:** Yeni üyelere 10 kredi tanımlanır ve `pg_cron` ile her Pazartesi 00:00'da (TR) otomatik 10'a tamamlanır. Plan kaydı ve 1 kredi düşümü tek bir atomik PostgreSQL ACID işleminde (`plani_kaydet_ve_kredi_dus`) gerçekleşir.
@@ -25,6 +27,7 @@ Yapay zeka (Google Gemini) destekli, öğrencilerin sınav tarihlerine ve ders z
 - **Backend:** Python 3.12, FastAPI, Pydantic, `google-genai`, `uv`
 - **Veritabanı & Zamanlayıcı:** Supabase (PostgreSQL, Auth, Row Level Security, `pg_cron`)
 - **LLM:** Google Gemini API (`gemini-3.5-flash-lite` + otomatik yedek modeller)
+- **Dağıtım:** Tek çatı Vercel (`vercel.json` + Python Serverless `api/index.py`)
 
 ---
 

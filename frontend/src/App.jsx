@@ -1,21 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BookOpen,
+  AlertTriangle,
   Calendar,
   CalendarPlus,
-  CheckCircle2,
-  Circle,
+  Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
-  Coins,
-  FolderClock,
+  Flame,
+  History,
+  LayoutGrid,
   Lightbulb,
+  List,
   Loader2,
   LogOut,
+  Moon,
+  Palette,
+  Play,
   Plus,
   RefreshCw,
+  Settings,
+  SlidersHorizontal,
   Sparkles,
+  Sun,
+  Timer,
   Trash2,
-  AlertTriangle,
+  Zap,
 } from 'lucide-react'
 import { supabase } from './supabaseClient'
 import {
@@ -24,11 +34,48 @@ import {
   planiSil,
   planlariListele,
 } from './planService'
+import {
+  AURORA_PALETLERI,
+  baslangicPaletiAl,
+  baslangicTemasiAl,
+  dersRenkHaritasiOlustur,
+  temayiUygula,
+  turkceAnahtar,
+} from './theme'
 import AuthScreen from './components/AuthScreen'
 import TakvimIndirModal from './components/TakvimIndirModal'
+import PomodoroKart, { PomodoroNoktalari } from './components/PomodoroKart'
+import PomodoroSekmesi from './components/PomodoroSekmesi'
+import AyarlarSekmesi from './components/AyarlarSekmesi'
+import {
+  VARSAYILAN_POMO_AYARLARI,
+  asamaSuresiSn,
+  pomoAyarlariniKaydet,
+  pomoAyarlariniOku,
+  pomodoroToplamHesapla,
+  sureFormatla,
+} from './pomodoroUtils'
 
 const API_BASE =
   import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
+
+const POMO_KAYIT_ANAHTARI = 'sinav_pomo_sayilari_v1'
+
+const URETIM_ADIMLARI = [
+  'Sınav tarihlerini ve kalan günleri sıralıyorum',
+  'Ders zorluklarına göre çalışma ağırlığı veriyorum',
+  'Blokları günlere dağıtıp Pomodoro ritmine bölüyorum',
+  'Sınav günü ve blok süresi kurallarını doğruluyorum',
+]
+
+const MENULER = [
+  { id: 'bugun', etiket: 'Bugün', Ikon: Sun },
+  { id: 'takvim', etiket: 'Takvim', Ikon: Calendar },
+  { id: 'pomodoro', etiket: 'Pomodoro', Ikon: Timer },
+  { id: 'yeni', etiket: 'Yeni Plan', Ikon: Plus },
+  { id: 'gecmis', etiket: 'Geçmiş', Ikon: History },
+  { id: 'ayarlar', etiket: 'Ayarlar', Ikon: Settings },
+]
 
 async function guvenliJsonOku(response) {
   const metin = await response.text()
@@ -51,8 +98,10 @@ function getFutureDate(daysAhead) {
   return `${y}-${m}-${day}`
 }
 
-function turkceKucuk(metin) {
-  return (metin || '').replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase().trim()
+function gunFarkiHesapla(hedefIso, bugunIso) {
+  const h = new Date(`${hedefIso}T00:00:00`)
+  const b = new Date(`${bugunIso}T00:00:00`)
+  return Math.round((h - b) / 86400000)
 }
 
 function dersListesiniDogrula(gecerliDersler, bugunIso) {
@@ -67,7 +116,7 @@ function dersListesiniDogrula(gecerliDersler, bugunIso) {
     if (!/[a-zA-Z0-9ğüşıöçĞÜŞİÖÇ]/.test(d.ad)) {
       return 'Ders adı yalnızca özel karakterlerden oluşamaz.'
     }
-    const anahtar = turkceKucuk(d.ad)
+    const anahtar = turkceAnahtar(d.ad)
     if (gorulenler.has(anahtar)) {
       return `'${d.ad}' dersi birden fazla kez eklenmiş. Aynı dersi tek kartta toplayabilirsin.`
     }
@@ -84,17 +133,13 @@ function dersListesiniDogrula(gecerliDersler, bugunIso) {
 }
 
 function planDegisiklikKontrolu({ plan, aktifDersler, gunlukSaat, tamamlananSayisi, bugunIso }) {
-  // 1. En az bir görev tamamlandıysa kalanlar yeniden dengelenebilir
   if (tamamlananSayisi > 0) return true
 
-  // 2. Plandaki ilk çalışma gününün tarihi geçtiyse (kaçırılan gün varsa) dengelenebilir
   const ilkGunTarihi = plan?.gunluk_plan?.[0]?.tarih
   if (ilkGunTarihi && ilkGunTarihi < bugunIso) return true
 
-  // 3. Günlük çalışma saati değiştiyse dengelenebilir
   if (Number(plan?.gunluk_saat) !== Number(gunlukSaat)) return true
 
-  // 4. Ders listesi (ad, tarih, zorluk veya konular) değiştiyse dengelenebilir
   const kayitliDersler = plan?.dersler || []
   if (kayitliDersler.length !== aktifDersler.length) return true
 
@@ -102,7 +147,7 @@ function planDegisiklikKontrolu({ plan, aktifDersler, gunlukSaat, tamamlananSayi
     const k = kayitliDersler[i] || {}
     const a = aktifDersler[i]
     if (
-      turkceKucuk(k.ad) !== turkceKucuk(a.ad) ||
+      turkceAnahtar(k.ad) !== turkceAnahtar(a.ad) ||
       (k.sinav_tarihi || '') !== a.sinav_tarihi ||
       Number(k.zorluk) !== Number(a.zorluk) ||
       (k.konular || '').trim() !== a.konular
@@ -127,6 +172,16 @@ function formatTurkishDate(isoDate) {
   }
 }
 
+function formatKisaGun(isoDate) {
+  try {
+    const d = new Date(`${isoDate}T00:00:00`)
+    const gunAdi = new Intl.DateTimeFormat('tr-TR', { weekday: 'short' }).format(d)
+    return { gunAdi, gunSayi: d.getDate() }
+  } catch {
+    return { gunAdi: isoDate, gunSayi: '' }
+  }
+}
+
 function formatShortDateTime(isoTimestamp) {
   try {
     return new Intl.DateTimeFormat('tr-TR', {
@@ -140,14 +195,59 @@ function formatShortDateTime(isoTimestamp) {
   }
 }
 
-const ODAK_RENKLERI = {
-  'Konu Anlatımı': 'bg-blue-50 text-blue-700 border-blue-200',
-  'Soru Çözümü': 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  'Konu Tekrarı': 'bg-amber-50 text-amber-700 border-amber-200',
-  'Çıkmış Soru / Deneme': 'bg-purple-50 text-purple-700 border-purple-200',
+function dakikaFormatla(toplamDk) {
+  const dk = Number(toplamDk) || 0
+  if (dk >= 60) {
+    const saat = Math.floor(dk / 60)
+    const kalan = dk % 60
+    return kalan > 0 ? `${saat} sa ${kalan} dk` : `${saat} saat`
+  }
+  return `${dk} dk`
+}
+
+function hafifZilCal() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(660, ctx.currentTime)
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18)
+    gain.gain.setValueAtTime(0.08, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start()
+    osc.stop(ctx.currentTime + 0.55)
+  } catch {
+    // Ses izni yoksa sessiz devam et
+  }
+}
+
+function kayitliPomoSayilariniOku() {
+  try {
+    const ham = localStorage.getItem(POMO_KAYIT_ANAHTARI)
+    return ham ? JSON.parse(ham) : {}
+  } catch {
+    return {}
+  }
 }
 
 export default function App() {
+  // Tema ve Aurora v2 palet durumu
+  const [tema, setTema] = useState(baslangicTemasiAl)
+  const [paletId, setPaletId] = useState(baslangicPaletiAl)
+  const [paletMenuAcik, setPaletMenuAcik] = useState(false)
+
+  // Navigasyon durumu
+  const [aktifSekme, setAktifSekme] = useState('bugun')
+  const [takvimGorunumu, setTakvimGorunumu] = useState('sutun') // 'sutun' | 'liste'
+  const [haftaSayfasi, setHaftaSayfasi] = useState(0)
+  const [seciliGunTarihi, setSeciliGunTarihi] = useState('')
+  const [duzenlemeAcik, setDuzenlemeAcik] = useState(false)
+
   // Supabase oturum ve kullanıcı kredisi durumu
   const [session, setSession] = useState(null)
   const [oturumKontrolEdiliyor, setOturumKontrolEdiliyor] = useState(true)
@@ -171,6 +271,7 @@ export default function App() {
       konular: 'Normalizasyon, SQL Sorguları, İndeksleme',
     },
   ])
+  const [acikKonuIdleri, setAcikKonuIdleri] = useState(() => new Set([1, 2]))
   const [gunlukSaat, setGunlukSaat] = useState(4)
 
   // Aktif plan ve geçmiş planlar
@@ -178,21 +279,95 @@ export default function App() {
   const [gecmisPlanlar, setGecmisPlanlar] = useState([])
   const [planAciliyor, setPlanAciliyor] = useState(false)
 
-  // Yükleme ve hata durumları
+  // Yükleme, bildirim ve hata durumları
   const [yukleniyor, setYukleniyor] = useState(false)
+  const [uretimAdimIndeksi, setUretimAdimIndeksi] = useState(0)
   const [dengeleniyor, setDengeleniyor] = useState(false)
   const [icsModalAcik, setIcsModalAcik] = useState(false)
   const [krediBilgiAcik, setKrediBilgiAcik] = useState(false)
   const [hata, setHata] = useState('')
   const [dengelemeUyarisi, setDengelemeUyarisi] = useState('')
+  const [bildirim, setBildirim] = useState('')
   const [sunucuDurumu, setSunucuDurumu] = useState({
-    bagli: false,
-    apiKeyHazir: false,
-    supabaseSecretHazir: false,
+    kontrolEdildi: false,
+    bagli: true,
+    apiKeyHazir: true,
+    supabaseSecretHazir: true,
     model: '',
   })
 
-  const takvimRef = useRef(null)
+  // Takvime bağlı Pomodoro durumu ve ayarları
+  const [pomoAyarlari, setPomoAyarlari] = useState(pomoAyarlariniOku)
+  const [aktifGorevId, setAktifGorevId] = useState(null)
+  const [pomoAsama, setPomoAsama] = useState('odak') // 'odak' | 'kisa' | 'uzun'
+  const [pomoKalanSn, setPomoKalanSn] = useState(() =>
+    asamaSuresiSn('odak', pomoAyarlariniOku())
+  )
+  const [pomoCalisiyor, setPomoCalisiyor] = useState(false)
+  const [pomoOdakSayaci, setPomoOdakSayaci] = useState(0)
+  const [pomoSayilari, setPomoSayilari] = useState(kayitliPomoSayilariniOku)
+
+  const bildirimZamanlayiciRef = useRef(null)
+  const paletMenuRef = useRef(null)
+
+  // Palet menüsü açıkken dışarı tıklanınca veya Escape'e basılınca kapat
+  useEffect(() => {
+    if (!paletMenuAcik) return
+    const disariTiklama = (e) => {
+      if (paletMenuRef.current && !paletMenuRef.current.contains(e.target)) {
+        setPaletMenuAcik(false)
+      }
+    }
+    const klavyeKapat = (e) => {
+      if (e.key === 'Escape') setPaletMenuAcik(false)
+    }
+    document.addEventListener('mousedown', disariTiklama)
+    document.addEventListener('keydown', klavyeKapat)
+    return () => {
+      document.removeEventListener('mousedown', disariTiklama)
+      document.removeEventListener('keydown', klavyeKapat)
+    }
+  }, [paletMenuAcik])
+
+  const kisaBildirimGoster = useCallback((mesaj) => {
+    setBildirim(mesaj)
+    if (bildirimZamanlayiciRef.current) {
+      clearTimeout(bildirimZamanlayiciRef.current)
+    }
+    bildirimZamanlayiciRef.current = setTimeout(() => {
+      setBildirim('')
+    }, 3200)
+  }, [])
+
+  // Tema ve renk paletini DOM'a uygula
+  useEffect(() => {
+    temayiUygula(tema, paletId)
+  }, [tema, paletId])
+
+  // Pomodoro ayarlarını tarayıcıda sakla
+  useEffect(() => {
+    pomoAyarlariniKaydet(pomoAyarlari)
+  }, [pomoAyarlari])
+
+  // Pomodoro sayılarını tarayıcıda sakla
+  useEffect(() => {
+    try {
+      localStorage.setItem(POMO_KAYIT_ANAHTARI, JSON.stringify(pomoSayilari))
+    } catch {
+      // yoksay
+    }
+  }, [pomoSayilari])
+
+  // Plan üretilirken adım animasyonu ilerlet
+  useEffect(() => {
+    if (!yukleniyor && !dengeleniyor) return
+    const timer = setInterval(() => {
+      setUretimAdimIndeksi((onceki) =>
+        onceki < URETIM_ADIMLARI.length - 1 ? onceki + 1 : onceki
+      )
+    }, 1800)
+    return () => clearInterval(timer)
+  }, [yukleniyor, dengeleniyor])
 
   // Supabase oturum durumunu dinle
   useEffect(() => {
@@ -209,10 +384,30 @@ export default function App() {
         setKredi(null)
         setPlan(null)
         setGecmisPlanlar([])
+        setPomoCalisiyor(false)
       }
     })
 
     return () => subscription.unsubscribe()
+  }, [])
+
+  const formuPlanaSenkronla = useCallback((detay) => {
+    if (detay?.dersler?.length > 0) {
+      const yeniDersler = detay.dersler.map((d, i) => ({
+        id: Date.now() + i,
+        ad: d.ad || '',
+        sinav_tarihi: d.sinav_tarihi || getFutureDate(7),
+        zorluk: Number(d.zorluk) || 3,
+        konular: d.konular || '',
+      }))
+      setDersler(yeniDersler)
+      setAcikKonuIdleri(
+        new Set(yeniDersler.filter((d) => d.konular.trim()).map((d) => d.id))
+      )
+    }
+    if (detay?.gunluk_saat) {
+      setGunlukSaat(detay.gunluk_saat)
+    }
   }, [])
 
   // Giriş yapan kullanıcının kredisini ve geçmiş planlarını veritabanından yükle
@@ -233,10 +428,15 @@ export default function App() {
         if (profil) setKredi(profil.kredi)
         setGecmisPlanlar(liste)
 
-        // Kullanıcının kayıtlı son planı varsa otomatik aç
         if (liste.length > 0) {
           const sonPlan = await planDetayGetir(liste[0].id)
-          if (!iptal) setPlan(sonPlan)
+          if (!iptal) {
+            setPlan(sonPlan)
+            formuPlanaSenkronla(sonPlan)
+            setAktifSekme('bugun')
+          }
+        } else {
+          setAktifSekme('yeni')
         }
       } catch (err) {
         console.error('Kullanıcı verileri yüklenemedi:', err)
@@ -247,7 +447,7 @@ export default function App() {
     return () => {
       iptal = true
     }
-  }, [session?.user?.id])
+  }, [session?.user?.id, formuPlanaSenkronla])
 
   // Backend sağlık durumunu kontrol et
   useEffect(() => {
@@ -255,6 +455,7 @@ export default function App() {
       .then((res) => res.json())
       .then((data) => {
         setSunucuDurumu({
+          kontrolEdildi: true,
           bagli: true,
           apiKeyHazir: Boolean(data.api_key_hazir),
           supabaseSecretHazir: Boolean(data.supabase_secret_hazir),
@@ -263,6 +464,7 @@ export default function App() {
       })
       .catch(() => {
         setSunucuDurumu({
+          kontrolEdildi: true,
           bagli: false,
           apiKeyHazir: false,
           supabaseSecretHazir: false,
@@ -270,6 +472,207 @@ export default function App() {
         })
       })
   }, [])
+
+  const bugunIso = getFutureDate(0)
+
+  // Plandaki tüm görevleri düz liste olarak çıkar (Pomodoro eşleştirmesi için)
+  const tumGorevler = useMemo(() => {
+    if (!plan?.gunluk_plan) return []
+    const liste = []
+    plan.gunluk_plan.forEach((gun) => {
+      gun.calisma_bloklari.forEach((blok) => {
+        liste.push({ ...blok, tarih: gun.tarih })
+      })
+    })
+    return liste
+  }, [plan])
+
+  // Aktif Pomodoro görevini belirle (seçili görev bittiyse sıradaki tamamlanmamış göreve geç)
+  const aktifGorev = useMemo(() => {
+    if (tumGorevler.length === 0) return null
+    const secili = tumGorevler.find((g) => g.id === aktifGorevId && !g.tamamlandi)
+    if (secili) return secili
+
+    // Önce bugünün tamamlanmamış ilk bloğuna, yoksa plandaki ilk tamamlanmamış bloğa odaklan
+    const bugununIlki = tumGorevler.find((g) => g.tarih === bugunIso && !g.tamamlandi)
+    if (bugununIlki) return bugununIlki
+
+    return tumGorevler.find((g) => !g.tamamlandi) || null
+  }, [tumGorevler, aktifGorevId, bugunIso])
+
+  // Ders -> Aurora v2 renk değişkeni eşleştirmesi
+  const dersRengiAl = useMemo(
+    () => dersRenkHaritasiOlustur(plan?.dersler || dersler, plan?.gunluk_plan || []),
+    [plan, dersler]
+  )
+
+  // Tik atıldığında anında arayüzü güncelle ve Supabase'e kaydet
+  const blokToggle = useCallback(async (gorevId, mevcutDurum) => {
+    setDengelemeUyarisi('')
+    const yeniDurum = !mevcutDurum
+
+    const durumUygula = (hedefDurum) => {
+      setPlan((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          gunluk_plan: prev.gunluk_plan.map((gun) => ({
+            ...gun,
+            calisma_bloklari: gun.calisma_bloklari.map((b) =>
+              b.id === gorevId ? { ...b, tamamlandi: hedefDurum } : b
+            ),
+          })),
+        }
+      })
+    }
+
+    durumUygula(yeniDurum)
+
+    if (yeniDurum && gorevId === aktifGorevId) {
+      setPomoCalisiyor(false)
+      setPomoAsama('odak')
+      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
+    }
+
+    try {
+      await gorevDurumGuncelle(gorevId, yeniDurum)
+    } catch (err) {
+      durumUygula(mevcutDurum)
+      setHata('Görev durumu kaydedilemedi: ' + err.message)
+    }
+  }, [aktifGorevId, pomoAyarlari])
+
+  // Pomodoro zamanlayıcı ve aşama tamamlama döngüsü
+  const pomoDurumRef = useRef({})
+  useEffect(() => {
+    pomoDurumRef.current = {
+      pomoAsama,
+      pomoAyarlari,
+      aktifGorev,
+      pomoSayilari,
+      pomoOdakSayaci,
+      blokToggle,
+      kisaBildirimGoster,
+    }
+  })
+
+  const asamaTamamla = useCallback(() => {
+    const {
+      pomoAsama: asama,
+      pomoAyarlari: ayarlar,
+      aktifGorev: gorev,
+      pomoSayilari: sayilar,
+      pomoOdakSayaci: odakSayaci,
+      blokToggle: toggleFn,
+      kisaBildirimGoster: bildirimFn,
+    } = pomoDurumRef.current
+
+    if (ayarlar.sesAcik) {
+      hafifZilCal()
+    }
+
+    if (asama === 'odak') {
+      const yeniOdakSayaci = odakSayaci + 1
+      const uzunMolaZamani = yeniOdakSayaci % ayarlar.uzunMolaAraligi === 0
+      setPomoOdakSayaci(yeniOdakSayaci)
+
+      if (gorev) {
+        const toplamPomo = pomodoroToplamHesapla(gorev.sure_dk, ayarlar.odakDk)
+        const yeniTamamlanan = (sayilar[gorev.id] || 0) + 1
+        setPomoSayilari((prev) => ({ ...prev, [gorev.id]: yeniTamamlanan }))
+
+        if (ayarlar.otomatikTamamla && yeniTamamlanan >= toplamPomo && !gorev.tamamlandi) {
+          toggleFn(gorev.id, false)
+          bildirimFn(
+            `✓ "${gorev.konu}" tamamlandı ve takvimde işaretlendi! Şimdi ${uzunMolaZamani ? ayarlar.uzunMolaDk : ayarlar.kisaMolaDk} dk mola.`
+          )
+        } else {
+          bildirimFn(
+            `Odak tamamlandı! Şimdi ${uzunMolaZamani ? `${ayarlar.uzunMolaDk} dk uzun` : `${ayarlar.kisaMolaDk} dk kısa`} mola zamanı.`
+          )
+        }
+      } else {
+        bildirimFn('Odak süresi tamamlandı! Mola zamanı.')
+      }
+
+      const sonrakiAsama = uzunMolaZamani ? 'uzun' : 'kisa'
+      setPomoAsama(sonrakiAsama)
+      setPomoKalanSn(asamaSuresiSn(sonrakiAsama, ayarlar))
+      setPomoCalisiyor(Boolean(ayarlar.otomatikMola))
+    } else {
+      setPomoCalisiyor(false)
+      setPomoAsama('odak')
+      setPomoKalanSn(asamaSuresiSn('odak', ayarlar))
+      bildirimFn('Mola bitti! Sıradaki odak seansına hazırsın.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!pomoCalisiyor) return
+
+    let kalan = pomoKalanSn
+
+    const interval = setInterval(() => {
+      kalan -= 1
+      if (kalan <= 0) {
+        clearInterval(interval)
+        setPomoKalanSn(0)
+        asamaTamamla()
+      } else {
+        setPomoKalanSn(kalan)
+      }
+    }, 1000)
+
+    return () => clearInterval(interval)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pomoCalisiyor, pomoAsama, aktifGorev?.id, asamaTamamla])
+
+  // Sayaç çalışırken sekme başlığında süreyi göster
+  useEffect(() => {
+    if (pomoCalisiyor) {
+      const etiket = aktifGorev ? aktifGorev.ders : 'Odak'
+      document.title = `${sureFormatla(pomoKalanSn)} · ${etiket} — Sınav Takvimi`
+    } else {
+      document.title = 'Sınav Takvimi Planlayıcı — AI Çalışma Asistanı'
+    }
+  }, [pomoCalisiyor, pomoKalanSn, aktifGorev])
+
+  const goreveOdakla = (gorev) => {
+    setAktifGorevId(gorev.id)
+    setPomoAsama('odak')
+    setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
+    setPomoCalisiyor(true)
+    kisaBildirimGoster(`▶ "${gorev.konu}" için Pomodoro başlatıldı`)
+  }
+
+  const pomoAyarGuncelle = (alan, deger) => {
+    const guncel = { ...pomoAyarlari, [alan]: deger }
+    setPomoAyarlari(guncel)
+    if (!pomoCalisiyor) {
+      if (
+        (alan === 'odakDk' && pomoAsama === 'odak') ||
+        (alan === 'kisaMolaDk' && pomoAsama === 'kisa') ||
+        (alan === 'uzunMolaDk' && pomoAsama === 'uzun')
+      ) {
+        setPomoKalanSn(asamaSuresiSn(pomoAsama, guncel))
+      }
+    }
+  }
+
+  const pomoAyarlariniSifirla = () => {
+    const varsayilan = { ...VARSAYILAN_POMO_AYARLARI }
+    setPomoAyarlari(varsayilan)
+    if (!pomoCalisiyor) {
+      setPomoKalanSn(asamaSuresiSn(pomoAsama, varsayilan))
+    }
+    kisaBildirimGoster('Pomodoro ayarları varsayılana döndürüldü.')
+  }
+
+  const pomoAsamaSec = (yeniAsama) => {
+    setPomoCalisiyor(false)
+    setPomoAsama(yeniAsama)
+    setPomoKalanSn(asamaSuresiSn(yeniAsama, pomoAyarlari))
+  }
 
   const dersEkle = () => {
     setDersler((prev) => [
@@ -291,9 +694,16 @@ export default function App() {
 
   const dersGuncelle = (id, alan, deger) => {
     setDengelemeUyarisi('')
-    setDersler((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, [alan]: deger } : d))
-    )
+    setDersler((prev) => prev.map((d) => (d.id === id ? { ...d, [alan]: deger } : d)))
+  }
+
+  const altKonuAcKapat = (id) => {
+    setAcikKonuIdleri((prev) => {
+      const yeni = new Set(prev)
+      if (yeni.has(id)) yeni.delete(id)
+      else yeni.add(id)
+      return yeni
+    })
   }
 
   const gecmisListeyiYenile = async () => {
@@ -303,26 +713,23 @@ export default function App() {
   }
 
   const handlePlanSec = async (planId) => {
-    if (plan?.id === planId) return
+    if (plan?.id === planId) {
+      setAktifSekme('bugun')
+      return
+    }
     setHata('')
+    setDengelemeUyarisi('')
     setPlanAciliyor(true)
     try {
       const detay = await planDetayGetir(planId)
       setPlan(detay)
-      if (detay.dersler?.length > 0) {
-        setDersler(
-          detay.dersler.map((d, i) => ({
-            id: Date.now() + i,
-            ad: d.ad || '',
-            sinav_tarihi: d.sinav_tarihi || getFutureDate(7),
-            zorluk: Number(d.zorluk) || 3,
-            konular: d.konular || '',
-          }))
-        )
-      }
-      if (detay.gunluk_saat) {
-        setGunlukSaat(detay.gunluk_saat)
-      }
+      formuPlanaSenkronla(detay)
+      setSeciliGunTarihi('')
+      setHaftaSayfasi(0)
+      setPomoCalisiyor(false)
+      setPomoAsama('odak')
+      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
+      setAktifSekme('bugun')
     } catch (err) {
       setHata('Plan yüklenirken bir hata oluştu: ' + err.message)
     } finally {
@@ -338,46 +745,18 @@ export default function App() {
       setGecmisPlanlar(yeniListe)
 
       if (plan?.id === planId) {
+        setPomoCalisiyor(false)
         if (yeniListe.length > 0) {
           const sonraki = await planDetayGetir(yeniListe[0].id)
           setPlan(sonraki)
+          formuPlanaSenkronla(sonraki)
         } else {
           setPlan(null)
         }
       }
+      kisaBildirimGoster('Plan silindi.')
     } catch (err) {
       setHata('Plan silinemedi: ' + err.message)
-    }
-  }
-
-  // Tik atıldığında anında arayüzü güncelle ve Supabase'e kaydet
-  const blokToggle = async (gorevId, mevcutDurum) => {
-    setDengelemeUyarisi('')
-    const yeniDurum = !mevcutDurum
-
-    const durumUygula = (hedefDurum) => {
-      setPlan((prev) => {
-        if (!prev) return prev
-        return {
-          ...prev,
-          gunluk_plan: prev.gunluk_plan.map((gun) => ({
-            ...gun,
-            calisma_bloklari: gun.calisma_bloklari.map((b) =>
-              b.id === gorevId ? { ...b, tamamlandi: hedefDurum } : b
-            ),
-          })),
-        }
-      })
-    }
-
-    durumUygula(yeniDurum)
-
-    try {
-      await gorevDurumGuncelle(gorevId, yeniDurum)
-    } catch (err) {
-      // Veritabanı hatası olursa eski haline geri al
-      durumUygula(mevcutDurum)
-      setHata('Görev durumu kaydedilemedi: ' + err.message)
     }
   }
 
@@ -394,13 +773,13 @@ export default function App() {
         konular: konular.trim(),
       }))
 
-    const bugunIso = getFutureDate(0)
     const dogrulamaHatasi = dersListesiniDogrula(gecerliDersler, bugunIso)
     if (dogrulamaHatasi) {
       setHata(dogrulamaHatasi)
       return
     }
 
+    setUretimAdimIndeksi(0)
     setYukleniyor(true)
     try {
       const {
@@ -432,9 +811,14 @@ export default function App() {
         setKredi(data.kalan_kredi)
       }
 
-      // Yanıt doğrudan veritabanı görev ID'lerini içerir; ikinci bir okuma isteğine gerek yoktur
       setPlan(data)
+      formuPlanaSenkronla(data)
+      setSeciliGunTarihi('')
+      setHaftaSayfasi(0)
       setPlanBasligi('')
+      setPomoCalisiyor(false)
+      setPomoAsama('odak')
+      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
       setGecmisPlanlar((prev) => [
         {
           id: data.id,
@@ -446,7 +830,8 @@ export default function App() {
         ...prev.filter((p) => p.id !== data.id),
       ])
       gecmisListeyiYenile().catch(() => {})
-      takvimRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      setAktifSekme('bugun')
+      kisaBildirimGoster('Çalışma takvimin hazır!')
     } catch (err) {
       setHata(err.message || 'Sunucuya bağlanılamadı.')
     } finally {
@@ -478,7 +863,6 @@ export default function App() {
       return
     }
 
-    const bugunIso = getFutureDate(0)
     const gecerliDersler = dersler
       .filter((d) => d.ad.trim() && d.sinav_tarihi)
       .map(({ ad, sinav_tarihi, zorluk, konular }) => ({
@@ -515,6 +899,7 @@ export default function App() {
       return
     }
 
+    setUretimAdimIndeksi(0)
     setDengeleniyor(true)
 
     try {
@@ -555,8 +940,14 @@ export default function App() {
         setKredi(data.kalan_kredi)
       }
 
-      // Yanıt doğrudan kaydedilmiş görev ID'lerini içerir; ikinci istek hatası riski sıfırdır
       setPlan(data)
+      formuPlanaSenkronla(data)
+      setSeciliGunTarihi('')
+      setHaftaSayfasi(0)
+      setDuzenlemeAcik(false)
+      setPomoCalisiyor(false)
+      setPomoAsama('odak')
+      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
       setGecmisPlanlar((prev) => [
         {
           id: data.id,
@@ -568,31 +959,185 @@ export default function App() {
         ...prev.filter((p) => p.id !== data.id),
       ])
       gecmisListeyiYenile().catch(() => {})
-      takvimRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      kisaBildirimGoster('Takvim kalan günlere göre yeniden dengelendi!')
     } catch (err) {
-      setHata(err.message || 'Sunucuya bağlanılamadı.')
+      setDengelemeUyarisi(err.message || 'Sunucuya bağlanılamadı.')
     } finally {
       setDengeleniyor(false)
     }
   }
 
-  // İlerleme hesaplama
-  const toplamBlok = plan
-    ? plan.gunluk_plan.reduce((acc, g) => acc + g.calisma_bloklari.length, 0)
-    : 0
-  const bitenBlok = plan
-    ? plan.gunluk_plan.reduce(
-        (acc, g) => acc + g.calisma_bloklari.filter((b) => b.tamamlandi).length,
-        0
-      )
-    : 0
+  // Hesaplanmış özet veriler
+  const toplamBlok = tumGorevler.length
+  const bitenBlok = tumGorevler.filter((b) => b.tamamlandi).length
   const ilerlemeYuzdesi = toplamBlok > 0 ? Math.round((bitenBlok / toplamBlok) * 100) : 0
+  const toplamPlanlananDk = tumGorevler.reduce((acc, b) => acc + (b.sure_dk || 0), 0)
+
+  const yaklasanSinavlar = useMemo(() => {
+    const kaynak = plan?.dersler || []
+    return kaynak
+      .map((d) => ({
+        ...d,
+        kalanGun: gunFarkiHesapla(d.sinav_tarihi, bugunIso),
+      }))
+      .filter((d) => d.kalanGun >= 0)
+      .sort((a, b) => a.sinav_tarihi.localeCompare(b.sinav_tarihi))
+  }, [plan, bugunIso])
+
+  const sinavTarihiHaritasi = useMemo(() => {
+    const m = new Map()
+    ;(plan?.dersler || []).forEach((d) => {
+      if (!d.sinav_tarihi) return
+      const mevcut = m.get(d.sinav_tarihi) || []
+      mevcut.push(d.ad)
+      m.set(d.sinav_tarihi, mevcut)
+    })
+    return m
+  }, [plan])
+
+  const seciliGun = useMemo(() => {
+    if (!plan?.gunluk_plan?.length) return null
+    if (seciliGunTarihi) {
+      const eslesen = plan.gunluk_plan.find((g) => g.tarih === seciliGunTarihi)
+      if (eslesen) return eslesen
+    }
+    const bugunVar = plan.gunluk_plan.find((g) => g.tarih === bugunIso)
+    const yaklasanGun = plan.gunluk_plan.find((g) => g.tarih >= bugunIso)
+    return bugunVar || yaklasanGun || plan.gunluk_plan[0]
+  }, [plan, seciliGunTarihi, bugunIso])
+
+  const seciliGunToplamDk = seciliGun
+    ? seciliGun.calisma_bloklari.reduce((acc, b) => acc + b.sure_dk, 0)
+    : 0
+  const seciliGunBitenSayisi = seciliGun
+    ? seciliGun.calisma_bloklari.filter((b) => b.tamamlandi).length
+    : 0
+
+  // Sütun görünümü için 7'şer günlük sayfalar
+  const toplamHaftaSayfasi = plan?.gunluk_plan?.length
+    ? Math.ceil(plan.gunluk_plan.length / 7)
+    : 1
+  const gorunenHaftaGunleri = plan?.gunluk_plan
+    ? plan.gunluk_plan.slice(haftaSayfasi * 7, haftaSayfasi * 7 + 7)
+    : []
+
+  const temaDegistir = () => setTema((t) => (t === 'dark' ? 'light' : 'dark'))
+
+  // Ortak görev satırı bileşeni (Bugün ve Detaylı Takvim için)
+  const gorevSatiriRender = (blok) => {
+    const bitti = Boolean(blok.tamamlandi)
+    const aktifMi = aktifGorev?.id === blok.id && !bitti
+    const renk = dersRengiAl(blok.ders)
+    const toplamPomo = pomodoroToplamHesapla(blok.sure_dk, pomoAyarlari.odakDk)
+    const tamamlananPomo = pomoSayilari[blok.id] || 0
+
+    return (
+      <div
+        key={blok.id}
+        className="flex items-center gap-3 rounded-xl border px-3 py-2.5 transition"
+        style={{
+          borderLeft: `3px solid ${renk}`,
+          borderColor: aktifMi
+            ? `color-mix(in srgb, ${renk} 45%, var(--line))`
+            : 'var(--line)',
+          backgroundColor: aktifMi
+            ? `color-mix(in srgb, ${renk} 8%, var(--surface))`
+            : 'var(--surface-subtle)',
+          opacity: bitti ? 0.55 : 1,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => blokToggle(blok.id, bitti)}
+          aria-label={bitti ? 'Tamamlandı işaretini kaldır' : 'Tamamlandı olarak işaretle'}
+          className="flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded-md border transition"
+          style={{
+            borderColor: bitti
+              ? renk
+              : 'color-mix(in srgb, var(--text) 28%, transparent)',
+            backgroundColor: bitti ? renk : 'transparent',
+            color: bitti ? '#ffffff' : 'transparent',
+          }}
+        >
+          <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+        </button>
+
+        <div
+          onClick={() => blokToggle(blok.id, bitti)}
+          className="min-w-0 flex-1 cursor-pointer"
+        >
+          <p
+            className={`truncate text-sm font-semibold ${bitti ? 'line-through' : ''}`}
+            style={{ color: 'var(--text)' }}
+          >
+            {blok.konu}
+          </p>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+            <span className="font-medium" style={{ color: renk }}>
+              {blok.ders}
+            </span>{' '}
+            · {blok.odak} · {blok.sure_dk} dk
+          </p>
+        </div>
+
+        <div className="hidden sm:block">
+          <PomodoroNoktalari
+            toplam={toplamPomo}
+            tamamlanan={tamamlananPomo}
+            bitti={bitti}
+            aktifCalisiyor={aktifMi && pomoCalisiyor && pomoAsama === 'odak'}
+            renk={renk}
+          />
+        </div>
+
+        {!bitti &&
+          (aktifMi ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold"
+              style={{
+                backgroundColor: `color-mix(in srgb, ${renk} 16%, transparent)`,
+                color: 'var(--text)',
+              }}
+            >
+              <i
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  pomoCalisiyor ? 'au-blink' : ''
+                }`}
+                style={{ backgroundColor: renk }}
+              />
+              {pomoCalisiyor ? (pomoAsama === 'odak' ? 'Odakta' : 'Molada') : 'Sırada'}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => goreveOdakla(blok)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition hover:opacity-90"
+              style={{
+                borderColor: 'var(--line)',
+                color: 'var(--muted)',
+              }}
+            >
+              <Play className="h-3 w-3 fill-current" style={{ color: renk }} />
+              Odakla
+            </button>
+          ))}
+      </div>
+    )
+  }
 
   if (oturumKontrolEdiliyor) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <div className="flex items-center gap-2.5 text-sm font-medium text-slate-500">
-          <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+      <div className="relative flex min-h-screen items-center justify-center">
+        <div className="au-ambient">
+          <i className="orb orb-1" />
+          <i className="orb orb-2" />
+          <i className="orb orb-3" />
+        </div>
+        <div
+          className="relative z-10 flex items-center gap-2.5 text-sm font-medium"
+          style={{ color: 'var(--muted)' }}
+        >
+          <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--c1)' }} />
           Oturum kontrol ediliyor...
         </div>
       </div>
@@ -600,55 +1145,138 @@ export default function App() {
   }
 
   if (!session) {
-    return <AuthScreen />
+    return (
+      <AuthScreen
+        tema={tema}
+        onTemaDegistir={temaDegistir}
+        paletId={paletId}
+        onPaletSec={setPaletId}
+      />
+    )
   }
 
-  return (
-    <div className="min-h-screen bg-slate-50">
-      {/* Üst Menü */}
-      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-              <Calendar className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-slate-900 sm:text-lg">
-                Sınav Takvimi Planlayıcı
-              </h1>
-              <p className="text-xs text-slate-500">
-                Gemini AI destekli Pomodoro çalışma programı
-              </p>
-            </div>
-          </div>
+  const ilkSinav = yaklasanSinavlar[0] || null
+  const digerSinavlar = yaklasanSinavlar.slice(1)
+  const pomoToplamSn = asamaSuresiSn(pomoAsama, pomoAyarlari)
+  const pomoYuzde =
+    pomoToplamSn > 0 ? Math.round((1 - pomoKalanSn / pomoToplamSn) * 100) : 0
+  const bekleyenGorevler = tumGorevler.filter((g) => !g.tamamlandi)
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+  return (
+    <div className="relative min-h-screen pb-12">
+      {/* Aurora v2 Arka Plan Yumuşak Işık Küreleri */}
+      <div className="au-ambient">
+        <i className="orb orb-1" />
+        <i className="orb orb-2" />
+        <i className="orb orb-3" />
+      </div>
+
+      <div className="relative z-10 mx-auto max-w-6xl px-3 pt-4 sm:px-5">
+        {/* AURORA v2 YÜZEN ÜST MENÜ */}
+        <header className="au-card relative z-30 mb-4 flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 sm:px-4">
+          {/* Logo */}
+          <div className="flex items-center gap-2.5">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium ${
-                sunucuDurumu.bagli
-                  ? sunucuDurumu.apiKeyHazir
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : 'bg-amber-50 text-amber-700'
-                  : 'bg-rose-50 text-rose-700'
-              }`}
+              className="inline-block h-7 w-7 shrink-0 rounded-lg"
+              style={{
+                background: 'linear-gradient(135deg, var(--c1), var(--c2))',
+                boxShadow: '0 4px 14px -3px color-mix(in srgb, var(--c1) 60%, transparent)',
+              }}
+            />
+            <span
+              className="text-sm font-bold tracking-tight sm:text-base"
+              style={{ color: 'var(--text)' }}
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  sunucuDurumu.bagli
-                    ? sunucuDurumu.apiKeyHazir
-                      ? 'bg-emerald-500'
-                      : 'bg-amber-500'
-                    : 'bg-rose-500'
-                }`}
-              />
-              {!sunucuDurumu.bagli
-                ? 'Backend Kapalı'
-                : sunucuDurumu.apiKeyHazir
-                  ? `Hazır (${sunucuDurumu.model})`
-                  : 'API Anahtarı Bekleniyor'}
+              Sınav Takvimi
             </span>
 
-            {/* Kalan Kredi Rozeti ve Anında Açılan Bilgi Balonu */}
+            {/* Başka sekmedeyken çalışan Pomodoro mini göstergesi */}
+            {pomoCalisiyor && aktifSekme !== 'bugun' && aktifSekme !== 'pomodoro' && (
+              <button
+                type="button"
+                onClick={() => setAktifSekme('pomodoro')}
+                className="font-mono-num ml-1 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--c1) 14%, transparent)',
+                  borderColor: 'color-mix(in srgb, var(--c1) 35%, transparent)',
+                  color: 'var(--text)',
+                }}
+              >
+                <i
+                  className="au-blink inline-block h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--c1)' }}
+                />
+                {sureFormatla(pomoKalanSn)}
+              </button>
+            )}
+          </div>
+
+          {/* Orta Hap Sekmeler */}
+          <nav
+            aria-label="Ana menü"
+            className="order-3 flex w-full items-center justify-between gap-1 rounded-xl p-1 sm:order-2 sm:w-auto"
+            style={{ backgroundColor: 'var(--surface-subtle)' }}
+          >
+            {MENULER.map(({ id, etiket, Ikon }) => {
+              const aktif = aktifSekme === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setHata('')
+                    setDengelemeUyarisi('')
+                    setAktifSekme(id)
+                  }}
+                  className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-initial sm:px-3.5 sm:text-[13px]"
+                  style={
+                    aktif
+                      ? {
+                          backgroundColor:
+                            'color-mix(in srgb, var(--c1) 15%, var(--surface))',
+                          border: '1px solid color-mix(in srgb, var(--c1) 32%, transparent)',
+                          color: 'var(--text)',
+                        }
+                      : {
+                          border: '1px solid transparent',
+                          color: 'var(--muted)',
+                        }
+                  }
+                >
+                  <Ikon
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: aktif ? 'var(--c1)' : 'currentColor' }}
+                  />
+                  <span>{etiket}</span>
+                  {id === 'gecmis' && gecmisPlanlar.length > 0 && (
+                    <span
+                      className="hidden rounded-full px-1.5 py-0.2 text-[10px] font-bold md:inline-block"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--text) 9%, transparent)',
+                        color: 'var(--muted)',
+                      }}
+                    >
+                      {gecmisPlanlar.length}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </nav>
+
+          {/* Sağ Araçlar: Yalnızca hata varsa uyarı + Kredi + Palet + Tema + Çıkış */}
+          <div className="order-2 flex items-center gap-2 sm:order-3">
+            {sunucuDurumu.kontrolEdildi &&
+              (!sunucuDurumu.bagli ||
+                !sunucuDurumu.apiKeyHazir ||
+                !sunucuDurumu.supabaseSecretHazir) && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-500">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" />
+                  {!sunucuDurumu.bagli ? 'Sunucu Kapalı' : 'Yapılandırma Eksik'}
+                </span>
+              )}
+
+            {/* Kalan Kredi Rozeti + Anında Açılan Bilgi Balonu */}
             <div
               className="relative"
               onMouseEnter={() => setKrediBilgiAcik(true)}
@@ -658,509 +1286,1460 @@ export default function App() {
                 type="button"
                 onClick={() => setKrediBilgiAcik((v) => !v)}
                 onBlur={() => setKrediBilgiAcik(false)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition hover:opacity-90"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--c1) 12%, transparent)',
+                  borderColor: 'color-mix(in srgb, var(--c1) 28%, transparent)',
+                  color: 'var(--text)',
+                }}
               >
-                <Coins className="h-3.5 w-3.5" />
-                {kredi !== null ? `${kredi} Kredi` : '...'}
+                <Zap className="h-3.5 w-3.5" style={{ color: 'var(--c1)' }} />
+                <span>{kredi !== null ? kredi : '...'}</span>
               </button>
 
               {krediBilgiAcik && (
-                <div className="absolute top-full right-0 z-30 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-3 text-left text-xs shadow-lg">
-                  <p className="font-semibold text-slate-900">Haftalık Ücretsiz Kredi</p>
-                  <p className="mt-1 leading-relaxed text-slate-600">
+                <div
+                  className="au-card absolute top-full right-0 z-30 mt-2 w-64 p-3.5 text-left text-xs shadow-xl"
+                  style={{ backgroundColor: 'var(--surface-solid)' }}
+                >
+                  <p className="font-bold" style={{ color: 'var(--text)' }}>
+                    Haftalık Ücretsiz Kredi ({kredi ?? '...'} / 10)
+                  </p>
+                  <p className="mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
                     Her yeni plan ve yeniden dengeleme 1 kredi kullanır. Kredin her{' '}
-                    <strong className="text-indigo-700">Pazartesi 00:00&apos;da</strong> otomatik
-                    olarak <strong>10&apos;a</strong> tamamlanır.
+                    <strong style={{ color: 'var(--c1)' }}>Pazartesi 00:00&apos;da</strong>{' '}
+                    otomatik olarak <strong>10&apos;a</strong> tamamlanır.
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Kullanıcı E-posta ve Çıkış */}
-            <span className="hidden text-slate-500 md:inline">{session.user.email}</span>
+            {/* Renk Paleti Seçici */}
+            <div ref={paletMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setPaletMenuAcik((v) => !v)}
+                aria-label="Renk paleti seç"
+                title="Renk paletini değiştir"
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border transition hover:opacity-90"
+                style={{ borderColor: 'var(--line)', color: 'var(--text)' }}
+              >
+                <Palette className="h-4 w-4" style={{ color: 'var(--c1)' }} />
+              </button>
+
+              {paletMenuAcik && (
+                <div
+                  className="au-card absolute top-full right-0 z-30 mt-2 w-52 p-2 text-xs shadow-xl"
+                  style={{ backgroundColor: 'var(--surface-solid)' }}
+                >
+                  <p
+                    className="px-2.5 py-1 text-[10px] font-bold tracking-wider uppercase"
+                    style={{ color: 'var(--muted)' }}
+                  >
+                    Aurora v2 Paleti
+                  </p>
+                  {AURORA_PALETLERI.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setPaletId(p.id)
+                        setPaletMenuAcik(false)
+                      }}
+                      className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 font-semibold transition"
+                      style={{
+                        backgroundColor:
+                          paletId === p.id
+                            ? 'color-mix(in srgb, var(--c1) 14%, transparent)'
+                            : 'transparent',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      <span>{p.ad}</span>
+                      <span className="flex">
+                        {p.renkler.slice(0, 3).map((hex) => (
+                          <i
+                            key={hex}
+                            className="-ml-1 inline-block h-3.5 w-3.5 rounded-full border"
+                            style={{
+                              backgroundColor: hex,
+                              borderColor: 'var(--surface-solid)',
+                            }}
+                          />
+                        ))}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Açık / Koyu Tema Düğmesi */}
+            <button
+              type="button"
+              onClick={temaDegistir}
+              aria-label="Tema değiştir"
+              title={tema === 'dark' ? 'Açık moda geç' : 'Koyu moda geç'}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border transition hover:opacity-90"
+              style={{ borderColor: 'var(--line)', color: 'var(--text)' }}
+            >
+              {tema === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            {/* Çıkış */}
             <button
               type="button"
               onClick={() => supabase.auth.signOut()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-              title="Çıkış Yap"
+              aria-label="Çıkış yap"
+              title={`${session.user.email} — Çıkış Yap`}
+              className="flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition hover:opacity-90"
+              style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
             >
               <LogOut className="h-3.5 w-3.5" />
-              Çıkış
+              <span className="hidden md:inline">Çıkış</span>
             </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
-        {/* Supabase Secret Key uyarısı */}
-        {sunucuDurumu.bagli && sunucuDurumu.apiKeyHazir && !sunucuDurumu.supabaseSecretHazir && (
-          <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-            <div>
-              <p className="font-semibold">Kredi Sayacı İçin Son 1 Adım: Supabase Secret Key</p>
-              <p className="mt-0.5 text-amber-800">
-                Supabase Panel → <strong>Settings → API Keys</strong> sayfasından{' '}
-                <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">
-                  Secret key
-                </code>{' '}
-                değerini kopyalayıp{' '}
-                <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">
-                  backend/ayarlar.env
-                </code>{' '}
-                içindeki <code className="font-mono text-xs">SUPABASE_SECRET_KEY=</code> satırına
-                yapıştır ve kaydet.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* API anahtarı uyarısı */}
-        {sunucuDurumu.bagli && !sunucuDurumu.apiKeyHazir && (
-          <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-            <div>
-              <p className="font-semibold">Son 1 adım: Gemini API Anahtarını Ekle</p>
-              <p className="mt-0.5 text-amber-800">
-                <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">
-                  backend/ayarlar.env
-                </code>{' '}
-                dosyasını açıp <code className="font-mono text-xs">GEMINI_API_KEY</code>{' '}
-                kısmına Google AI Studio anahtarını yapıştır ve kaydet.
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* SOL PANEL: Ders Formu + Geçmiş Planlarım */}
-          <section className="space-y-5 lg:col-span-5">
-            <form
-              onSubmit={handlePlanOlustur}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-            >
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                  <BookOpen className="h-4 w-4 text-indigo-600" />
-                  Derslerim ve Sınavlarım
-                </h2>
-                <button
-                  type="button"
-                  onClick={dersEkle}
-                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Ders Ekle
-                </button>
-              </div>
-
-              {/* Plan Başlığı */}
-              <div className="mb-4">
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Plan Başlığı <span className="text-slate-400">(opsiyonel)</span>
-                </label>
-                <input
-                  type="text"
-                  maxLength={100}
-                  placeholder="Örn: 2026 Güz Finalleri"
-                  value={planBasligi}
-                  onChange={(e) => setPlanBasligi(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                />
-              </div>
-
-              <div className="space-y-3.5">
-                {dersler.map((ders, index) => (
-                  <div
-                    key={ders.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
-                  >
-                    <div className="mb-2.5 flex items-center justify-between">
-                      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Ders #{index + 1}
-                      </span>
-                      {dersler.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => dersSil(ders.id)}
-                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                          title="Dersi sil"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-600">
-                          Ders Adı
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          placeholder="Örn: Veri Yapıları"
-                          value={ders.ad}
-                          onChange={(e) => dersGuncelle(ders.id, 'ad', e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-600">
-                          Sınav Tarihi
-                        </label>
-                        <input
-                          type="date"
-                          required
-                          min={getFutureDate(0)}
-                          max={getFutureDate(365)}
-                          value={ders.sinav_tarihi}
-                          onChange={(e) =>
-                            dersGuncelle(ders.id, 'sinav_tarihi', e.target.value)
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="mt-2.5">
-                      <label className="mb-1 block text-xs font-medium text-slate-600">
-                        Zorluk Derecesi ({ders.zorluk}/5)
-                      </label>
-                      <div className="flex gap-1.5">
-                        {[1, 2, 3, 4, 5].map((seviye) => (
-                          <button
-                            key={seviye}
-                            type="button"
-                            onClick={() => dersGuncelle(ders.id, 'zorluk', seviye)}
-                            className={`flex-1 rounded-lg border py-1.5 text-xs font-semibold transition ${
-                              ders.zorluk === seviye
-                                ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
-                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            {seviye}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="mt-2.5">
-                      <label className="mb-1 block text-xs font-medium text-slate-600">
-                        Alt Konular <span className="text-slate-400">(opsiyonel)</span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Örn: Ağaçlar, Sıralama Algoritmaları"
-                        value={ders.konular}
-                        onChange={(e) => dersGuncelle(ders.id, 'konular', e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Günlük Çalışma Saati */}
-              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                    <Clock className="h-3.5 w-3.5 text-indigo-600" />
-                    Günlük Maksimum Çalışma Süresi
-                  </label>
-                  <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                    {gunlukSaat} saat / gün
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="1"
-                  max="10"
-                  step="0.5"
-                  value={gunlukSaat}
-                  onChange={(e) => {
-                    setDengelemeUyarisi('')
-                    setGunlukSaat(Number(e.target.value))
-                  }}
-                  className="w-full accent-indigo-600"
-                />
-                <div className="flex justify-between text-[11px] text-slate-400">
-                  <span>1 saat</span>
-                  <span>5 saat</span>
-                  <span>10 saat</span>
-                </div>
-              </div>
-
-              {dersler.some((d) => d.sinav_tarihi > getFutureDate(14)) && (
-                <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs text-indigo-800">
-                  Sınavlarına 14 günden fazla süre olduğu için en kritik ve öncelikli{' '}
-                  <strong>ilk 14 gün</strong> detaylı olarak planlanacaktır.
-                </div>
-              )}
-
-              {hata && (
-                <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700">
-                  {hata}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={yukleniyor || kredi === 0}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {yukleniyor ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Takvim Hazırlanıyor ve Kaydediliyor...
-                  </>
-                ) : kredi === 0 ? (
-                  "Haftalık Kredin Tükendi (Pazartesi 00:00'da Yenilenir)"
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    Çalışma Takvimi Oluştur (1 Kredi)
-                  </>
-                )}
-              </button>
-            </form>
-
-            {/* GEÇMİŞ PLANLARIM */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <FolderClock className="h-4 w-4 text-indigo-600" />
-                Geçmiş Planlarım ({gecmisPlanlar.length})
-              </h2>
-
-              {gecmisPlanlar.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Henüz kayıtlı planın yok. İlk takvimini oluşturduğunda burada otomatik
-                  saklanacak.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {gecmisPlanlar.map((p) => {
-                    const secili = plan?.id === p.id
-                    return (
-                      <div
-                        key={p.id}
-                        onClick={() => handlePlanSec(p.id)}
-                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition ${
-                          secili
-                            ? 'border-indigo-300 bg-indigo-50/70'
-                            : 'border-slate-200 bg-slate-50/50 hover:border-indigo-200 hover:bg-white'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900">
-                            {p.baslik}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {p.toplam_kalan_gun} gün · {p.gunluk_saat} sa/gün ·{' '}
-                            {formatShortDateTime(p.created_at)}
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={(e) => handlePlanSil(e, p.id)}
-                          className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                          title="Planı sil"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* SAĞ PANEL: Oluşturulan / Seçilen Takvim */}
-          <section ref={takvimRef} className="scroll-mt-20 lg:col-span-7">
-            {planAciliyor ? (
-              <div className="flex h-full min-h-[420px] items-center justify-center rounded-2xl border border-slate-200 bg-white">
-                <div className="flex items-center gap-2 text-sm text-slate-500">
-                  <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
-                  Plan yükleniyor...
-                </div>
-              </div>
-            ) : !plan ? (
-              <div className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
-                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                  <Sparkles className="h-7 w-7" />
-                </div>
-                <h3 className="text-base font-semibold text-slate-800">
-                  Kişisel Sınav Takvimin Burada Görünecek
-                </h3>
-                <p className="mt-1.5 max-w-sm text-sm text-slate-500">
-                  Soldaki forma derslerini, sınav tarihlerini ve zorluk seviyelerini girip
-                  butona bas. Gemini senin için gün gün Pomodoro blokları hazırlayıp
-                  veritabanına kaydetsin.
+        {/* Kurulum Uyarıları (Yalnızca eksik varsa görünür) */}
+        {sunucuDurumu.kontrolEdildi &&
+          sunucuDurumu.bagli &&
+          sunucuDurumu.apiKeyHazir &&
+          !sunucuDurumu.supabaseSecretHazir && (
+            <div className="au-card mb-4 flex items-start gap-3 border-amber-500/30 bg-amber-500/10 p-4 text-sm">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+              <div>
+                <p className="font-semibold">Eksik Ayar: SUPABASE_SECRET_KEY</p>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                  <code>backend/ayarlar.env</code> içindeki{' '}
+                  <code>SUPABASE_SECRET_KEY=</code> satırına Supabase Secret Key değerini
+                  ekleyip kaydet.
                 </p>
               </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Özet ve İlerleme Kartı */}
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
-                        {plan.toplam_kalan_gun} Günlük Plan
-                      </span>
-                      <h2 className="mt-1.5 text-lg font-bold text-slate-900">
-                        {plan.baslik || 'Çalışma Stratejin'}
-                      </h2>
-                    </div>
+            </div>
+          )}
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIcsModalAcik(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-                      >
-                        <CalendarPlus className="h-3.5 w-3.5" />
-                        Takvime Aktar (.ics)
-                      </button>
+        {sunucuDurumu.kontrolEdildi &&
+          sunucuDurumu.bagli &&
+          !sunucuDurumu.apiKeyHazir && (
+            <div className="au-card mb-4 flex items-start gap-3 border-amber-500/30 bg-amber-500/10 p-4 text-sm">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+              <div>
+                <p className="font-semibold">Eksik Ayar: GEMINI_API_KEY</p>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                  <code>backend/ayarlar.env</code> dosyasına Google AI Studio API anahtarını
+                  yapıştırıp kaydet.
+                </p>
+              </div>
+            </div>
+          )}
 
-                      <button
-                        type="button"
-                        onClick={handleYenidenDengele}
-                        disabled={dengeleniyor || kredi === 0}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
-                        />
-                        {dengeleniyor
-                          ? 'Dengeleniyor...'
-                          : 'Yetişmedi — Yeniden Dengele (1 Kredi)'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                    {plan.genel_strateji}
-                  </p>
-
-                  {dengelemeUyarisi && (
-                    <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
-                      {dengelemeUyarisi}
-                    </div>
-                  )}
-
-                  {/* İlerleme Çubuğu */}
-                  <div className="mt-4">
-                    <div className="mb-1 flex justify-between text-xs font-medium text-slate-600">
-                      <span>Genel İlerleme</span>
-                      <span>
-                        {bitenBlok} / {toplamBlok} blok ({ilerlemeYuzdesi}%)
-                      </span>
-                    </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-indigo-600 transition-all duration-300"
-                        style={{ width: `${ilerlemeYuzdesi}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Gün Gün Kartlar */}
-                {plan.gunluk_plan.map((gun, gIdx) => {
-                  const gunlukToplamDk = gun.calisma_bloklari.reduce(
-                    (sum, b) => sum + b.sure_dk,
-                    0
-                  )
-                  return (
+        {/* Plan Yükleniyor Durumu */}
+        {planAciliyor ? (
+          <div className="au-card flex min-h-[420px] items-center justify-center p-8">
+            <div className="flex items-center gap-2.5 text-sm" style={{ color: 'var(--muted)' }}>
+              <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--c1)' }} />
+              Plan yükleniyor...
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* =========================================================
+                SEKME 1: BUGÜN (AURORA v2 2x2 PANEL)
+               ========================================================= */}
+            {aktifSekme === 'bugun' && (
+              <>
+                {!plan ? (
+                  <div className="au-card au-shine flex min-h-[430px] flex-col items-center justify-center p-8 text-center">
                     <div
-                      key={`${gun.tarih}-${gIdx}`}
-                      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                      className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--c1) 14%, transparent)',
+                        color: 'var(--c1)',
+                      }}
                     >
-                      <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
-                        <div className="flex items-center gap-2">
-                          <Calendar className="h-4 w-4 text-indigo-600" />
-                          <h3 className="font-semibold text-slate-900">
-                            {formatTurkishDate(gun.tarih)}
-                          </h3>
+                      <Sparkles className="h-7 w-7" />
+                    </div>
+                    <h2 className="text-xl font-bold" style={{ color: 'var(--text)' }}>
+                      İlk Sınav Takvimini Oluşturalım
+                    </h2>
+                    <p
+                      className="mt-2 max-w-md text-sm leading-relaxed"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Derslerini, sınav tarihlerini ve zorluk derecelerini ekle; yapay zekâ
+                      gün gün Pomodoro çalışma bloklarını hazırlayıp sayaca bağlasın.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setAktifSekme('yeni')}
+                      className="au-btn-primary mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Yeni Plan Oluştur
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                    {/* KART 1 (SOL ÜST): SIRADAKİ SINAV & GERİ SAYIM */}
+                    <section className="au-card au-shine flex flex-col justify-between p-6 sm:p-7 lg:col-span-7">
+                      <div>
+                        <div
+                          className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold"
+                          style={{
+                            backgroundColor:
+                              'color-mix(in srgb, var(--c1) 13%, transparent)',
+                            borderColor: 'color-mix(in srgb, var(--c1) 26%, transparent)',
+                            color: 'color-mix(in srgb, var(--c1) 75%, var(--text))',
+                          }}
+                        >
+                          <i
+                            className="inline-block h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: 'var(--c1)' }}
+                          />
+                          {ilkSinav
+                            ? `Sıradaki sınav · ${formatTurkishDate(ilkSinav.sinav_tarihi)}`
+                            : plan.baslik || 'Aktif Çalışma Planı'}
                         </div>
-                        <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                          Toplam {gunlukToplamDk} dk
-                        </span>
+
+                        <div className="mt-3 mb-2 text-6xl leading-none font-bold tracking-tighter sm:text-7xl">
+                          {ilkSinav ? (
+                            ilkSinav.kalanGun === 0 ? (
+                              <span className="au-grad-text">Bugün!</span>
+                            ) : (
+                              <>
+                                <span className="au-grad-text">{ilkSinav.kalanGun}</span>{' '}
+                                <span>gün</span>
+                              </>
+                            )
+                          ) : (
+                            <span className="au-grad-text">%{ilerlemeYuzdesi}</span>
+                          )}
+                        </div>
+
+                        <p className="text-sm" style={{ color: 'var(--muted)' }}>
+                          {ilkSinav ? (
+                            <>
+                              <strong style={{ color: 'var(--text)' }}>{ilkSinav.ad}</strong>{' '}
+                              sınavına kadar · seçili gün{' '}
+                              <strong style={{ color: 'var(--text)' }}>
+                                {dakikaFormatla(seciliGunToplamDk)}
+                              </strong>{' '}
+                              planlı, genel ilerleme{' '}
+                              <strong style={{ color: 'var(--text)' }}>
+                                %{ilerlemeYuzdesi}
+                              </strong>
+                            </>
+                          ) : (
+                            <>
+                              Toplam {bitenBlok}/{toplamBlok} çalışma bloğu tamamlandı (
+                              {dakikaFormatla(toplamPlanlananDk)})
+                            </>
+                          )}
+                        </p>
+
+                        {/* Diğer Yaklaşan Sınav Çipleri */}
+                        {digerSinavlar.length > 0 && (
+                          <div className="mt-4 flex flex-wrap gap-2">
+                            {digerSinavlar.map((s) => {
+                              const renk = dersRengiAl(s.ad)
+                              return (
+                                <span
+                                  key={`${s.ad}-${s.sinav_tarihi}`}
+                                  className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold"
+                                  style={{
+                                    backgroundColor: `color-mix(in srgb, ${renk} 10%, var(--surface))`,
+                                    borderColor: `color-mix(in srgb, ${renk} 26%, var(--line))`,
+                                    color: 'var(--text)',
+                                  }}
+                                >
+                                  <i
+                                    className="inline-block h-2 w-2 rounded-full"
+                                    style={{ backgroundColor: renk }}
+                                  />
+                                  {s.ad} · {s.kalanGun === 0 ? 'Bugün' : `${s.kalanGun} gün`}
+                                </span>
+                              )
+                            })}
+                          </div>
+                        )}
                       </div>
 
-                      <div className="space-y-2.5">
-                        {gun.calisma_bloklari.map((blok) => {
-                          const bitti = Boolean(blok.tamamlandi)
-                          const renk =
-                            ODAK_RENKLERI[blok.odak] ||
-                            'bg-slate-50 text-slate-700 border-slate-200'
-
-                          return (
+                      {/* İlerleme Çubuğu ve Hızlı Aksiyonlar */}
+                      <div className="mt-6 space-y-3.5">
+                        <div>
+                          <div
+                            className="mb-1.5 flex justify-between text-xs font-medium"
+                            style={{ color: 'var(--muted)' }}
+                          >
+                            <span>{plan.baslik || 'Genel İlerleme'}</span>
+                            <span className="font-mono-num">
+                              {bitenBlok}/{toplamBlok} blok · %{ilerlemeYuzdesi}
+                            </span>
+                          </div>
+                          <div
+                            className="h-2 w-full overflow-hidden rounded-full"
+                            style={{ backgroundColor: 'var(--line)' }}
+                          >
                             <div
-                              key={blok.id}
-                              onClick={() => blokToggle(blok.id, bitti)}
-                              className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
-                                bitti
-                                  ? 'border-emerald-200 bg-emerald-50/40 opacity-75'
-                                  : 'border-slate-200 bg-white hover:border-indigo-200 hover:bg-indigo-50/20'
-                              }`}
+                              className="au-grad-bar h-full rounded-full transition-all duration-500"
+                              style={{ width: `${ilerlemeYuzdesi}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {dengelemeUyarisi && (
+                          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs font-medium text-amber-500">
+                            {dengelemeUyarisi}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setIcsModalAcik(true)}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-90"
+                            style={{
+                              borderColor: 'var(--line)',
+                              backgroundColor: 'var(--surface-subtle)',
+                              color: 'var(--text)',
+                            }}
+                          >
+                            <CalendarPlus
+                              className="h-3.5 w-3.5"
+                              style={{ color: 'var(--c1)' }}
+                            />
+                            Takvime Aktar (.ics)
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleYenidenDengele}
+                            disabled={dengeleniyor || kredi === 0}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                            style={{
+                              borderColor: 'var(--line)',
+                              backgroundColor: 'var(--surface-subtle)',
+                              color: 'var(--text)',
+                            }}
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
+                              style={{ color: 'var(--c2)' }}
+                            />
+                            {dengeleniyor
+                              ? 'Dengeleniyor...'
+                              : 'Yetişmedi — Yeniden Dengele'}
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* KART 2 (SAĞ ÜST): TAKVİME BAĞLI POMODORO SAYACI */}
+                    <div className="lg:col-span-5">
+                      <PomodoroKart
+                        aktifGorev={aktifGorev}
+                        dersRengi={aktifGorev ? dersRengiAl(aktifGorev.ders) : 'var(--c1)'}
+                        asama={pomoAsama}
+                        ayarlar={pomoAyarlari}
+                        kalanSn={pomoKalanSn}
+                        toplamSn={pomoToplamSn}
+                        calisiyor={pomoCalisiyor}
+                        tamamlananPomo={
+                          aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
+                        }
+                        onBaslatDuraklat={() => setPomoCalisiyor((c) => !c)}
+                        onSifirla={() => {
+                          setPomoCalisiyor(false)
+                          setPomoKalanSn(asamaSuresiSn(pomoAsama, pomoAyarlari))
+                        }}
+                        onAsamaAtla={() =>
+                          pomoAsamaSec(pomoAsama === 'odak' ? 'kisa' : 'odak')
+                        }
+                        onAyarlaraGit={() => setAktifSekme('ayarlar')}
+                        onYeniPlanAc={() => setAktifSekme('yeni')}
+                        tumBloklarBitti={toplamBlok > 0 && bitenBlok === toplamBlok}
+                      />
+                    </div>
+
+                    {/* KART 3 (SOL ALT): SEÇİLİ GÜNÜN ÇALIŞMA BLOKLARI */}
+                    <section className="au-card p-5 sm:p-6 lg:col-span-7">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-bold" style={{ color: 'var(--text)' }}>
+                            {seciliGun?.tarih === bugunIso
+                              ? 'Bugünün takvimi'
+                              : seciliGun
+                                ? formatTurkishDate(seciliGun.tarih)
+                                : 'Günlük takvim'}
+                          </h3>
+                          <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                            {seciliGun?.tarih === bugunIso
+                              ? formatTurkishDate(bugunIso)
+                              : 'Sağdaki grafikten başka bir güne de tıklayabilirsin'}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {seciliGun &&
+                            seciliGun.tarih !== bugunIso &&
+                            plan.gunluk_plan.some((g) => g.tarih === bugunIso) && (
+                              <button
+                                type="button"
+                                onClick={() => setSeciliGunTarihi(bugunIso)}
+                                className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                                style={{
+                                  borderColor: 'var(--line)',
+                                  color: 'var(--c1)',
+                                }}
+                              >
+                                Bugüne dön
+                              </button>
+                            )}
+                          <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
+                            {seciliGunBitenSayisi}/{seciliGun?.calisma_bloklari.length || 0} blok
+                          </span>
+                        </div>
+                      </div>
+
+                      {seciliGun ? (
+                        <div className="space-y-2">
+                          {seciliGun.calisma_bloklari.map(gorevSatiriRender)}
+
+                          {seciliGun.gunun_ipucu && (
+                            <div
+                              className="mt-3 flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed"
+                              style={{
+                                backgroundColor:
+                                  'color-mix(in srgb, var(--c1) 9%, transparent)',
+                                borderColor:
+                                  'color-mix(in srgb, var(--c1) 22%, transparent)',
+                                color: 'var(--text)',
+                              }}
                             >
-                              <div className="mt-0.5 text-indigo-600">
-                                {bitti ? (
-                                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                                ) : (
-                                  <Circle className="h-5 w-5 text-slate-300" />
-                                )}
-                              </div>
+                              <Lightbulb
+                                className="mt-0.5 h-4 w-4 shrink-0"
+                                style={{ color: 'var(--c1)' }}
+                              />
+                              <span>{seciliGun.gunun_ipucu}</span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                          Bu planda gösterilecek gün bulunamadı.
+                        </p>
+                      )}
+                    </section>
 
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span
-                                    className={`text-sm font-semibold ${
-                                      bitti ? 'text-slate-500 line-through' : 'text-slate-900'
-                                    }`}
-                                  >
-                                    {blok.ders}
-                                  </span>
-                                  <span
-                                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${renk}`}
-                                  >
-                                    {blok.odak}
-                                  </span>
-                                </div>
-                                <p
-                                  className={`mt-0.5 text-sm ${
-                                    bitti ? 'text-slate-400 line-through' : 'text-slate-600'
-                                  }`}
+                    {/* KART 4 (SAĞ ALT): HAFTA / PLAN RİTMİ VE STRATEJİ */}
+                    <section className="au-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-5">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-base font-bold" style={{ color: 'var(--text)' }}>
+                            Plan ritmi
+                          </h3>
+                          <span
+                            className="inline-flex items-center gap-1 text-xs font-semibold"
+                            style={{ color: 'var(--c2)' }}
+                          >
+                            <Flame className="h-3.5 w-3.5" />
+                            {plan.gunluk_plan.length} gün
+                          </span>
+                        </div>
+
+                        {/* Yığılmış Günlük Sütun Grafiği (Tıklanabilir) */}
+                        <div className="mt-4 flex h-44 items-end gap-2">
+                          {plan.gunluk_plan.slice(0, 10).map((gun) => {
+                            const gunDk = gun.calisma_bloklari.reduce(
+                              (acc, b) => acc + b.sure_dk,
+                              0
+                            )
+                            const tavanDk = Math.max((plan.gunluk_saat || 4) * 60, gunDk, 60)
+                            const yukseklikYuzde = Math.max(
+                              14,
+                              Math.round((gunDk / tavanDk) * 100)
+                            )
+                            const seciliMi = seciliGun?.tarih === gun.tarih
+                            const bugunMu = gun.tarih === bugunIso
+                            const { gunAdi, gunSayi } = formatKisaGun(gun.tarih)
+
+                            return (
+                              <button
+                                key={gun.tarih}
+                                type="button"
+                                onClick={() => setSeciliGunTarihi(gun.tarih)}
+                                title={`${formatTurkishDate(gun.tarih)} · ${dakikaFormatla(gunDk)}`}
+                                className="flex h-full flex-1 cursor-pointer flex-col items-center justify-end gap-1.5"
+                              >
+                                <div
+                                  className="flex w-full max-w-[30px] flex-col-reverse gap-0.5 overflow-hidden rounded-lg transition"
+                                  style={{
+                                    height: `${yukseklikYuzde}%`,
+                                    opacity: seciliMi || bugunMu ? 1 : 0.78,
+                                    outline: seciliMi ? '2px solid var(--c1)' : 'none',
+                                    outlineOffset: '2px',
+                                    boxShadow: bugunMu
+                                      ? '0 6px 18px -6px color-mix(in srgb, var(--c1) 55%, transparent)'
+                                      : 'none',
+                                  }}
                                 >
-                                  {blok.konu}
-                                </p>
+                                  {gun.calisma_bloklari.map((b) => (
+                                    <i
+                                      key={b.id}
+                                      className="block min-h-[4px]"
+                                      style={{
+                                        backgroundColor: dersRengiAl(b.ders),
+                                        flex: b.sure_dk,
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                                <span
+                                  className="text-[11px] font-semibold"
+                                  style={{
+                                    color:
+                                      seciliMi || bugunMu ? 'var(--text)' : 'var(--muted)',
+                                  }}
+                                >
+                                  {gunAdi}
+                                  <span className="hidden sm:inline"> {gunSayi}</span>
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+
+                        {/* Ders Renk Lejantı */}
+                        <div className="mt-3 flex flex-wrap gap-3 text-xs">
+                          {(plan.dersler || []).map((d) => (
+                            <span
+                              key={d.ad}
+                              className="inline-flex items-center gap-1.5"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              <i
+                                className="inline-block h-2 w-2 rounded-full"
+                                style={{ backgroundColor: dersRengiAl(d.ad) }}
+                              />
+                              {d.ad}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {plan.genel_strateji && (
+                        <p
+                          className="mt-4 border-t pt-3 text-xs leading-relaxed"
+                          style={{
+                            borderColor: 'var(--line)',
+                            color: 'var(--muted)',
+                          }}
+                        >
+                          {plan.genel_strateji}
+                        </p>
+                      )}
+                    </section>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* =========================================================
+                SEKME 2: TAKVİM (HAFTALIK SÜTUNLAR + DETAYLI LİSTE)
+               ========================================================= */}
+            {aktifSekme === 'takvim' && (
+              <>
+                {!plan ? (
+                  <div className="au-card flex min-h-[360px] flex-col items-center justify-center p-8 text-center">
+                    <p className="text-sm font-semibold">Henüz aktif bir takvimin yok.</p>
+                    <button
+                      type="button"
+                      onClick={() => setAktifSekme('yeni')}
+                      className="au-btn-primary mt-4 cursor-pointer rounded-xl px-4 py-2.5 text-xs font-semibold"
+                    >
+                      Yeni Plan Oluştur
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {/* Üst Başlık & Araçlar */}
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <div>
+                        <h2
+                          className="text-2xl font-bold tracking-tight"
+                          style={{ color: 'var(--text)' }}
+                        >
+                          {plan.baslik || 'Çalışma Takvimim'}
+                        </h2>
+                        <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                          {plan.gunluk_plan.length} çalışma günü · toplam{' '}
+                          {dakikaFormatla(toplamPlanlananDk)} · odaktaki blok canlı vurgulanır
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {/* Görünüm Seçici */}
+                        <div
+                          className="inline-flex rounded-xl border p-1 text-xs"
+                          style={{
+                            borderColor: 'var(--line)',
+                            backgroundColor: 'var(--surface)',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setTakvimGorunumu('sutun')}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
+                            style={{
+                              backgroundColor:
+                                takvimGorunumu === 'sutun'
+                                  ? 'color-mix(in srgb, var(--c1) 15%, transparent)'
+                                  : 'transparent',
+                              color:
+                                takvimGorunumu === 'sutun' ? 'var(--text)' : 'var(--muted)',
+                            }}
+                          >
+                            <LayoutGrid className="h-3.5 w-3.5" />
+                            Sütunlar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTakvimGorunumu('liste')}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
+                            style={{
+                              backgroundColor:
+                                takvimGorunumu === 'liste'
+                                  ? 'color-mix(in srgb, var(--c1) 15%, transparent)'
+                                  : 'transparent',
+                              color:
+                                takvimGorunumu === 'liste' ? 'var(--text)' : 'var(--muted)',
+                            }}
+                          >
+                            <List className="h-3.5 w-3.5" />
+                            Detaylı Liste
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setDuzenlemeAcik((v) => !v)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
+                          style={{
+                            borderColor: 'var(--line)',
+                            backgroundColor: 'var(--surface)',
+                            color: 'var(--text)',
+                          }}
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                          Saat / Ders Ayarı
+                          {duzenlemeAcik ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setIcsModalAcik(true)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
+                          style={{
+                            borderColor: 'var(--line)',
+                            backgroundColor: 'var(--surface)',
+                            color: 'var(--text)',
+                          }}
+                        >
+                          <CalendarPlus
+                            className="h-3.5 w-3.5"
+                            style={{ color: 'var(--c1)' }}
+                          />
+                          Takvime Aktar
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleYenidenDengele}
+                          disabled={dengeleniyor || kredi === 0}
+                          className="au-btn-primary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
+                          />
+                          {dengeleniyor ? 'Dengeleniyor...' : 'Yeniden Dengele'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {dengelemeUyarisi && (
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-500">
+                        {dengelemeUyarisi}
+                      </div>
+                    )}
+
+                    {/* Yeniden Dengeleme Öncesi Hızlı Saat / Tarih Düzenleme Çekmecesi */}
+                    {duzenlemeAcik && (
+                      <div className="au-card space-y-3 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold" style={{ color: 'var(--text)' }}>
+                            Yeniden Dengeleme Parametreleri
+                          </p>
+                          <span className="text-xs" style={{ color: 'var(--muted)' }}>
+                            Günlük süre veya sınav tarihi değiştiyse güncelleyip{' '}
+                            <strong>Yeniden Dengele</strong>&apos;ye basabilirsin.
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          {dersler.map((d) => (
+                            <div
+                              key={d.id}
+                              className="flex items-center gap-2 rounded-xl border p-2.5"
+                              style={{
+                                borderColor: 'var(--line)',
+                                backgroundColor: 'var(--surface-subtle)',
+                              }}
+                            >
+                              <i
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: dersRengiAl(d.ad) }}
+                              />
+                              <input
+                                type="text"
+                                value={d.ad}
+                                onChange={(e) => dersGuncelle(d.id, 'ad', e.target.value)}
+                                className="au-input min-w-0 flex-1 rounded-lg px-2 py-1 text-xs font-semibold"
+                              />
+                              <input
+                                type="date"
+                                min={bugunIso}
+                                max={getFutureDate(365)}
+                                value={d.sinav_tarihi}
+                                onChange={(e) =>
+                                  dersGuncelle(d.id, 'sinav_tarihi', e.target.value)
+                                }
+                                className="au-input rounded-lg px-2 py-1 text-xs"
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4 pt-1">
+                          <label className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                            Günlük Çalışma Süresi:{' '}
+                            <strong style={{ color: 'var(--text)' }}>{gunlukSaat} saat</strong>
+                          </label>
+                          <input
+                            type="range"
+                            min="1"
+                            max="10"
+                            step="0.5"
+                            value={gunlukSaat}
+                            onChange={(e) => {
+                              setDengelemeUyarisi('')
+                              setGunlukSaat(Number(e.target.value))
+                            }}
+                            className="au-range max-w-xs flex-1"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* HAFTALIK SÜTUN GÖRÜNÜMÜ */}
+                    {takvimGorunumu === 'sutun' ? (
+                      <div className="space-y-3">
+                        {toplamHaftaSayfasi > 1 && (
+                          <div className="flex items-center justify-end gap-2 text-xs">
+                            {Array.from({ length: toplamHaftaSayfasi }, (_, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => setHaftaSayfasi(idx)}
+                                className="cursor-pointer rounded-lg border px-3 py-1 font-semibold"
+                                style={{
+                                  borderColor:
+                                    haftaSayfasi === idx ? 'var(--c1)' : 'var(--line)',
+                                  backgroundColor:
+                                    haftaSayfasi === idx
+                                      ? 'color-mix(in srgb, var(--c1) 15%, transparent)'
+                                      : 'var(--surface)',
+                                  color: 'var(--text)',
+                                }}
+                              >
+                                {idx + 1}. Hafta
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
+                          {gorunenHaftaGunleri.map((gun) => {
+                            const { gunAdi, gunSayi } = formatKisaGun(gun.tarih)
+                            const bugunMu = gun.tarih === bugunIso
+                            const gunSinavlari = sinavTarihiHaritasi.get(gun.tarih) || []
+
+                            return (
+                              <div
+                                key={gun.tarih}
+                                className="au-card flex min-h-[250px] flex-col p-3"
+                                style={{
+                                  outline: bugunMu ? '2px solid var(--c1)' : 'none',
+                                  outlineOffset: '2px',
+                                }}
+                              >
+                                <div className="mb-2 flex items-baseline justify-between">
+                                  <span
+                                    className="text-xs font-medium"
+                                    style={{ color: 'var(--muted)' }}
+                                  >
+                                    {gunAdi}
+                                    {bugunMu ? ' · Bugün' : ''}
+                                  </span>
+                                  <strong
+                                    className="text-lg font-bold"
+                                    style={{ color: 'var(--text)' }}
+                                  >
+                                    {gunSayi}
+                                  </strong>
+                                </div>
+
+                                {gunSinavlari.map((sinavDersi) => (
+                                  <div
+                                    key={sinavDersi}
+                                    className="mb-1.5 rounded-lg px-2 py-1 text-center text-[10px] font-bold tracking-wide text-white uppercase"
+                                    style={{ backgroundColor: dersRengiAl(sinavDersi) }}
+                                  >
+                                    {sinavDersi} sınavı
+                                  </div>
+                                ))}
+
+                                <div className="space-y-1.5">
+                                  {gun.calisma_bloklari.map((b) => {
+                                    const renk = dersRengiAl(b.ders)
+                                    const bitti = Boolean(b.tamamlandi)
+                                    const canli =
+                                      aktifGorev?.id === b.id &&
+                                      pomoCalisiyor &&
+                                      pomoAsama === 'odak'
+                                    const tPomo = pomodoroToplamHesapla(
+                                      b.sure_dk,
+                                      pomoAyarlari.odakDk
+                                    )
+                                    const dPomo = pomoSayilari[b.id] || 0
+
+                                    return (
+                                      <div
+                                        key={b.id}
+                                        onClick={() => blokToggle(b.id, bitti)}
+                                        className="group relative cursor-pointer overflow-hidden rounded-lg p-2 text-xs leading-snug transition"
+                                        style={{
+                                          backgroundColor: `color-mix(in srgb, ${renk} 14%, transparent)`,
+                                          borderLeft: `3px solid ${renk}`,
+                                          opacity: bitti ? 0.5 : 1,
+                                          boxShadow: canli ? `0 0 0 2px ${renk}` : 'none',
+                                        }}
+                                      >
+                                        <div className="flex items-center justify-between gap-1">
+                                          <strong className="truncate text-[11px] font-bold">
+                                            {b.ders}
+                                            {bitti ? ' ✓' : ''}
+                                          </strong>
+                                          {!bitti && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation()
+                                                goreveOdakla({ ...b, tarih: gun.tarih })
+                                                setAktifSekme('bugun')
+                                              }}
+                                              title="Bu bloğa Pomodoro ile odaklan"
+                                              className="cursor-pointer rounded p-0.5 opacity-70 transition hover:opacity-100"
+                                              style={{ color: renk }}
+                                            >
+                                              <Play className="h-3 w-3 fill-current" />
+                                            </button>
+                                          )}
+                                        </div>
+                                        <p
+                                          className={`line-clamp-2 text-[11px] ${
+                                            bitti ? 'line-through' : ''
+                                          }`}
+                                          style={{ color: 'var(--text)' }}
+                                        >
+                                          {b.konu}
+                                        </p>
+                                        <span
+                                          className="mt-1 block text-[10px]"
+                                          style={{ color: 'var(--muted)' }}
+                                        >
+                                          {canli && (
+                                            <span
+                                              className="au-blink mr-1"
+                                              style={{ color: renk }}
+                                            >
+                                              ●
+                                            </span>
+                                          )}
+                                          {b.sure_dk} dk · {bitti ? tPomo : dPomo}/{tPomo} seans
+                                        </span>
+
+                                        {canli && (
+                                          <span
+                                            className="absolute bottom-0 left-0 h-[3px] transition-all duration-1000"
+                                            style={{
+                                              width: `${pomoYuzde}%`,
+                                              backgroundColor: renk,
+                                            }}
+                                          />
+                                        )}
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      /* DETAYLI GÜN KARTLARI LİSTESİ */
+                      <div className="space-y-3.5">
+                        {plan.gunluk_plan.map((gun, gIdx) => {
+                          const gunDk = gun.calisma_bloklari.reduce(
+                            (acc, b) => acc + b.sure_dk,
+                            0
+                          )
+                          return (
+                            <div key={`${gun.tarih}-${gIdx}`} className="au-card p-5">
+                              <div
+                                className="mb-3 flex items-center justify-between border-b pb-3"
+                                style={{ borderColor: 'var(--line)' }}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <Calendar
+                                    className="h-4 w-4"
+                                    style={{ color: 'var(--c1)' }}
+                                  />
+                                  <h3 className="font-bold">{formatTurkishDate(gun.tarih)}</h3>
+                                </div>
+                                <span
+                                  className="rounded-lg px-2.5 py-1 text-xs font-semibold"
+                                  style={{
+                                    backgroundColor: 'var(--surface-subtle)',
+                                    color: 'var(--muted)',
+                                  }}
+                                >
+                                  {dakikaFormatla(gunDk)}
+                                </span>
                               </div>
 
-                              <div className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">
-                                {blok.sure_dk} dk
+                              <div className="space-y-2">
+                                {gun.calisma_bloklari.map(gorevSatiriRender)}
                               </div>
+
+                              {gun.gunun_ipucu && (
+                                <div
+                                  className="mt-3 flex items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs"
+                                  style={{
+                                    backgroundColor:
+                                      'color-mix(in srgb, var(--c1) 9%, transparent)',
+                                    color: 'var(--text)',
+                                  }}
+                                >
+                                  <Lightbulb
+                                    className="mt-0.5 h-4 w-4 shrink-0"
+                                    style={{ color: 'var(--c1)' }}
+                                  />
+                                  <span>{gun.gunun_ipucu}</span>
+                                </div>
+                              )}
                             </div>
                           )
                         })}
                       </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
 
-                      {gun.gunun_ipucu && (
-                        <div className="mt-3.5 flex items-start gap-2 rounded-xl bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900">
-                          <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
-                          <span>{gun.gunun_ipucu}</span>
-                        </div>
-                      )}
+            {/* =========================================================
+                SEKME 3: POMODORO
+               ========================================================= */}
+            {aktifSekme === 'pomodoro' && (
+              <PomodoroSekmesi
+                aktifGorev={aktifGorev}
+                siradakiGorevler={bekleyenGorevler}
+                dersRengiAl={dersRengiAl}
+                asama={pomoAsama}
+                ayarlar={pomoAyarlari}
+                kalanSn={pomoKalanSn}
+                toplamSn={pomoToplamSn}
+                calisiyor={pomoCalisiyor}
+                odakSayaci={pomoOdakSayaci}
+                pomoSayilari={pomoSayilari}
+                onAsamaSec={pomoAsamaSec}
+                onBaslatDuraklat={() => setPomoCalisiyor((c) => !c)}
+                onSifirla={() => {
+                  setPomoCalisiyor(false)
+                  setPomoKalanSn(asamaSuresiSn(pomoAsama, pomoAyarlari))
+                }}
+                onAsamaAtla={() =>
+                  pomoAsamaSec(pomoAsama === 'odak' ? 'kisa' : 'odak')
+                }
+                onGorevSec={(g) => goreveOdakla(g)}
+                onGorevTamamla={(id, durum) => blokToggle(id, durum)}
+                onAyarlaraGit={() => setAktifSekme('ayarlar')}
+                onYeniPlanAc={() => setAktifSekme('yeni')}
+              />
+            )}
+
+            {/* =========================================================
+                SEKME 4: YENİ PLAN OLUŞTURMA FORMU
+               ========================================================= */}
+            {aktifSekme === 'yeni' && (
+              <div className="mx-auto max-w-3xl">
+                <div className="mb-4">
+                  <h2
+                    className="text-2xl font-bold tracking-tight"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    Yeni Plan
+                  </h2>
+                  <p className="mt-0.5 text-sm" style={{ color: 'var(--muted)' }}>
+                    Sınavlarını ekle, gerisini yapay zekâ Pomodoro bloklarına dağıtsın.
+                  </p>
+                </div>
+
+                <form onSubmit={handlePlanOlustur} className="au-card au-shine space-y-5 p-6">
+                  {/* Plan Başlığı */}
+                  <div>
+                    <label
+                      className="mb-1.5 block text-xs font-semibold"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      Plan Başlığı <span className="opacity-70">(opsiyonel)</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={100}
+                      placeholder="Örn: Final Haftası — Güz 2026"
+                      value={planBasligi}
+                      onChange={(e) => setPlanBasligi(e.target.value)}
+                      className="au-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+
+                  {/* Dinamik Ders Satırları */}
+                  <div>
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <label
+                        className="text-xs font-semibold"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        Dersler · Sınav Tarihi · Zorluk
+                      </label>
+                      <button
+                        type="button"
+                        onClick={dersEkle}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition hover:opacity-90"
+                        style={{
+                          borderColor: 'color-mix(in srgb, var(--c1) 32%, transparent)',
+                          backgroundColor: 'color-mix(in srgb, var(--c1) 12%, transparent)',
+                          color: 'var(--text)',
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" style={{ color: 'var(--c1)' }} />
+                        Ders Ekle
+                      </button>
                     </div>
-                  )
-                })}
+
+                    <div className="space-y-3">
+                      {dersler.map((ders, index) => {
+                        const renk = `var(--c${(index % 5) + 1})`
+                        const altKonuAcik =
+                          acikKonuIdleri.has(ders.id) || Boolean(ders.konular.trim())
+
+                        return (
+                          <div
+                            key={ders.id}
+                            className="rounded-xl border p-3.5"
+                            style={{
+                              borderColor: 'var(--line)',
+                              borderLeft: `3px solid ${renk}`,
+                              backgroundColor: 'var(--surface-subtle)',
+                            }}
+                          >
+                            <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-12">
+                              {/* Ders Adı */}
+                              <div className="sm:col-span-5">
+                                <input
+                                  type="text"
+                                  required
+                                  placeholder={`Ders #${index + 1} (Örn: Algoritmalar)`}
+                                  value={ders.ad}
+                                  onChange={(e) =>
+                                    dersGuncelle(ders.id, 'ad', e.target.value)
+                                  }
+                                  className="au-input w-full rounded-xl px-3 py-2 text-sm font-medium"
+                                />
+                              </div>
+
+                              {/* Sınav Tarihi */}
+                              <div className="sm:col-span-4">
+                                <input
+                                  type="date"
+                                  required
+                                  min={bugunIso}
+                                  max={getFutureDate(365)}
+                                  value={ders.sinav_tarihi}
+                                  onChange={(e) =>
+                                    dersGuncelle(ders.id, 'sinav_tarihi', e.target.value)
+                                  }
+                                  className="au-input w-full rounded-xl px-3 py-2 text-sm"
+                                />
+                              </div>
+
+                              {/* Zorluk Noktaları + Sil */}
+                              <div className="flex items-center justify-between gap-2 sm:col-span-3 sm:justify-end">
+                                <div
+                                  className="flex items-center gap-1.5"
+                                  title={`Zorluk: ${ders.zorluk}/5`}
+                                >
+                                  {[1, 2, 3, 4, 5].map((seviye) => {
+                                    const dolu = seviye <= ders.zorluk
+                                    return (
+                                      <button
+                                        key={seviye}
+                                        type="button"
+                                        onClick={() =>
+                                          dersGuncelle(ders.id, 'zorluk', seviye)
+                                        }
+                                        aria-label={`Zorluk ${seviye}`}
+                                        className="h-4 w-4 cursor-pointer rounded-full transition hover:scale-125"
+                                        style={{
+                                          border: `1.5px solid ${renk}`,
+                                          backgroundColor: dolu ? renk : 'transparent',
+                                        }}
+                                      />
+                                    )
+                                  })}
+                                </div>
+
+                                {dersler.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => dersSil(ders.id)}
+                                    aria-label="Dersi sil"
+                                    title="Dersi sil"
+                                    className="cursor-pointer rounded-lg p-1.5 transition hover:text-rose-500"
+                                    style={{ color: 'var(--muted)' }}
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Açılır/Kapanır Opsiyonel Alt Konular */}
+                            <div className="mt-2">
+                              {!altKonuAcik ? (
+                                <button
+                                  type="button"
+                                  onClick={() => altKonuAcKapat(ders.id)}
+                                  className="cursor-pointer text-xs font-medium transition hover:underline"
+                                  style={{ color: 'var(--muted)' }}
+                                >
+                                  + Alt konu belirt (opsiyonel)
+                                </button>
+                              ) : (
+                                <input
+                                  type="text"
+                                  placeholder="Alt konular (Örn: Dinamik Programlama, Graf Algoritmaları)"
+                                  value={ders.konular}
+                                  onChange={(e) =>
+                                    dersGuncelle(ders.id, 'konular', e.target.value)
+                                  }
+                                  className="au-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
+                                />
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Günlük Çalışma Süresi */}
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{
+                      borderColor: 'var(--line)',
+                      backgroundColor: 'var(--surface-subtle)',
+                    }}
+                  >
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <label
+                        className="flex items-center gap-1.5 font-semibold"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        <Clock className="h-3.5 w-3.5" style={{ color: 'var(--c1)' }} />
+                        Günlük Çalışma Süresi
+                      </label>
+                      <span className="font-bold" style={{ color: 'var(--text)' }}>
+                        {gunlukSaat} saat{' '}
+                        <span className="font-normal" style={{ color: 'var(--muted)' }}>
+                          (≈ {Math.round(gunlukSaat * 2)} Pomodoro)
+                        </span>
+                      </span>
+                    </div>
+
+                    <input
+                      type="range"
+                      min="1"
+                      max="10"
+                      step="0.5"
+                      value={gunlukSaat}
+                      onChange={(e) => setGunlukSaat(Number(e.target.value))}
+                      className="au-range w-full"
+                    />
+                  </div>
+
+                  {dersler.some((d) => d.sinav_tarihi > getFutureDate(14)) && (
+                    <div
+                      className="rounded-xl border px-3.5 py-2.5 text-xs"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--c1) 11%, transparent)',
+                        borderColor: 'color-mix(in srgb, var(--c1) 26%, transparent)',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      Sınavlarına 14 günden fazla süre olduğu için en öncelikli{' '}
+                      <strong>ilk 14 gün</strong> detaylı planlanacaktır.
+                    </div>
+                  )}
+
+                  {hata && (
+                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium text-rose-500">
+                      {hata}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={yukleniyor || kredi === 0}
+                    className="au-btn-primary flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    {yukleniyor ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Planın Hazırlanıyor...
+                      </>
+                    ) : kredi === 0 ? (
+                      "Haftalık Kredin Tükendi (Pazartesi 00:00'da Yenilenir)"
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" />
+                        Planı Oluştur
+                      </>
+                    )}
+                  </button>
+                </form>
               </div>
             )}
-          </section>
+
+            {/* =========================================================
+                SEKME 4: GEÇMİŞ PLANLARIM
+               ========================================================= */}
+            {aktifSekme === 'gecmis' && (
+              <div className="mx-auto max-w-3xl space-y-4">
+                <div>
+                  <h2
+                    className="text-2xl font-bold tracking-tight"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    Geçmiş Planlarım
+                  </h2>
+                  <p className="mt-0.5 text-sm" style={{ color: 'var(--muted)' }}>
+                    Kaydedilmiş planlarını tek tıkla açabilir veya temizleyebilirsin.
+                  </p>
+                </div>
+
+                {gecmisPlanlar.length === 0 ? (
+                  <div className="au-card p-8 text-center">
+                    <p className="text-sm" style={{ color: 'var(--muted)' }}>
+                      Henüz kayıtlı bir planın yok.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {gecmisPlanlar.map((p) => {
+                      const aktifPlanMi = plan?.id === p.id
+                      return (
+                        <div
+                          key={p.id}
+                          onClick={() => handlePlanSec(p.id)}
+                          className="au-card flex cursor-pointer flex-wrap items-center justify-between gap-4 p-4 transition hover:opacity-95"
+                          style={{
+                            borderColor: aktifPlanMi
+                              ? 'color-mix(in srgb, var(--c1) 45%, transparent)'
+                              : 'var(--line)',
+                          }}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <p
+                                className="truncate text-sm font-bold"
+                                style={{ color: 'var(--text)' }}
+                              >
+                                {p.baslik}
+                              </p>
+                              {aktifPlanMi && (
+                                <span
+                                  className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                  style={{
+                                    backgroundColor:
+                                      'color-mix(in srgb, var(--c1) 18%, transparent)',
+                                    color: 'var(--text)',
+                                  }}
+                                >
+                                  Aktif
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                              {p.toplam_kalan_gun} gün · {p.gunluk_saat} saat/gün ·{' '}
+                              {formatShortDateTime(p.created_at)}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handlePlanSec(p.id)
+                              }}
+                              className="cursor-pointer rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                              style={{
+                                borderColor: 'var(--line)',
+                                backgroundColor: 'var(--surface-subtle)',
+                                color: 'var(--text)',
+                              }}
+                            >
+                              {aktifPlanMi ? 'Görüntüle' : 'Aç'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => handlePlanSil(e, p.id)}
+                              aria-label="Planı sil"
+                              title="Planı sil"
+                              className="cursor-pointer rounded-xl border p-2 transition hover:text-rose-500"
+                              style={{
+                                borderColor: 'var(--line)',
+                                color: 'var(--muted)',
+                              }}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* =========================================================
+                SEKME 6: AYARLAR
+               ========================================================= */}
+            {aktifSekme === 'ayarlar' && (
+              <AyarlarSekmesi
+                tema={tema}
+                onTemaSec={setTema}
+                paletId={paletId}
+                onPaletSec={setPaletId}
+                pomoAyarlari={pomoAyarlari}
+                onPomoAyarGuncelle={pomoAyarGuncelle}
+                onPomoAyarSifirla={pomoAyarlariniSifirla}
+                onSesTesti={hafifZilCal}
+                onSeansSayacSifirla={() => {
+                  setPomoSayilari({})
+                  setPomoOdakSayaci(0)
+                  kisaBildirimGoster('Yerel seans sayaçları sıfırlandı.')
+                }}
+                email={session.user.email}
+                kredi={kredi}
+                onCikisYap={() => supabase.auth.signOut()}
+              />
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Plan Üretilirken / Dengelenirken Canlı Adım Katmanı */}
+      {(yukleniyor || dengeleniyor) && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
+          <div
+            className="au-card au-shine w-full max-w-sm p-6"
+            style={{ backgroundColor: 'var(--surface-solid)' }}
+          >
+            <h3 className="mb-3.5 text-base font-bold" style={{ color: 'var(--text)' }}>
+              {dengeleniyor ? 'Takvimin yeniden dengeleniyor…' : 'Planın hazırlanıyor…'}
+            </h3>
+            <div className="space-y-2.5">
+              {URETIM_ADIMLARI.map((adim, idx) => {
+                const tamam = idx < uretimAdimIndeksi
+                const simdi = idx === uretimAdimIndeksi
+                return (
+                  <div
+                    key={adim}
+                    className="flex items-center gap-2.5 text-xs font-medium"
+                    style={{
+                      color: tamam || simdi ? 'var(--text)' : 'var(--muted)',
+                    }}
+                  >
+                    <span
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border"
+                      style={{
+                        borderColor: tamam || simdi ? 'var(--c1)' : 'var(--line)',
+                        backgroundColor: tamam ? 'var(--c1)' : 'transparent',
+                        color: '#ffffff',
+                      }}
+                    >
+                      {tamam ? (
+                        <Check className="h-3 w-3 stroke-[2.5]" />
+                      ) : simdi ? (
+                        <Loader2
+                          className="h-3 w-3 animate-spin"
+                          style={{ color: 'var(--c1)' }}
+                        />
+                      ) : null}
+                    </span>
+                    <span>{adim}</span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
         </div>
-      </main>
+      )}
+
+      {/* Alt Bildirim Çubuğu (Toast) */}
+      {bildirim && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-xl"
+          style={{
+            backgroundColor: 'var(--text)',
+            color: 'var(--bg)',
+          }}
+        >
+          {bildirim}
+        </div>
+      )}
 
       <TakvimIndirModal
         plan={plan}

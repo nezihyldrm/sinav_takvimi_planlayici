@@ -1,0 +1,63 @@
+export const POMO_AYAR_ANAHTARI = 'sinav_pomo_ayarlari_v1'
+
+export const VARSAYILAN_POMO_AYARLARI = {
+  odakDk: 25,
+  kisaMolaDk: 5,
+  uzunMolaDk: 15,
+  uzunMolaAraligi: 4,
+  sesAcik: true,
+  otomatikMola: false,
+  otomatikTamamla: true,
+}
+
+export const POMODORO_ASAMA_ETIKETLERI = {
+  odak: 'Odak',
+  kisa: 'Kısa Mola',
+  uzun: 'Uzun Mola',
+}
+
+export function pomoAyarlariniOku() {
+  try {
+    const ham = localStorage.getItem(POMO_AYAR_ANAHTARI)
+    if (!ham) return { ...VARSAYILAN_POMO_AYARLARI }
+    const veri = JSON.parse(ham)
+    return {
+      odakDk: Math.min(90, Math.max(5, Number(veri.odakDk) || 25)),
+      kisaMolaDk: Math.min(30, Math.max(1, Number(veri.kisaMolaDk) || 5)),
+      uzunMolaDk: Math.min(60, Math.max(5, Number(veri.uzunMolaDk) || 15)),
+      uzunMolaAraligi: Math.min(8, Math.max(2, Number(veri.uzunMolaAraligi) || 4)),
+      sesAcik: veri.sesAcik !== false,
+      otomatikMola: Boolean(veri.otomatikMola),
+      otomatikTamamla: veri.otomatikTamamla !== false,
+    }
+  } catch {
+    return { ...VARSAYILAN_POMO_AYARLARI }
+  }
+}
+
+export function pomoAyarlariniKaydet(ayarlar) {
+  try {
+    localStorage.setItem(POMO_AYAR_ANAHTARI, JSON.stringify(ayarlar))
+  } catch {
+    // localStorage erişilemezse yoksay
+  }
+}
+
+export function asamaSuresiSn(asama, ayarlar = VARSAYILAN_POMO_AYARLARI) {
+  if (asama === 'kisa') return ayarlar.kisaMolaDk * 60
+  if (asama === 'uzun') return ayarlar.uzunMolaDk * 60
+  return ayarlar.odakDk * 60
+}
+
+export function pomodoroToplamHesapla(sureDk, odakDk = 25) {
+  const blokDk = Number(sureDk) || 30
+  const seansDk = Math.max(5, Number(odakDk) || 25)
+  return Math.max(1, Math.round(blokDk / seansDk))
+}
+
+export function sureFormatla(saniye) {
+  const guvenli = Math.max(0, Math.floor(saniye))
+  const dk = String(Math.floor(guvenli / 60)).padStart(2, '0')
+  const sn = String(guvenli % 60).padStart(2, '0')
+  return `${dk}:${sn}`
+}
