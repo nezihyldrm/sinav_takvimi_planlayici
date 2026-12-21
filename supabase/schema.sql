@@ -39,7 +39,7 @@ create table if not exists public.gunluk_gorevler (
   tarih date not null,
   ders text not null,
   konu text not null,
-  sure_dk integer not null check (sure_dk >= 15 and sure_dk <= 180),
+  sure_dk integer not null check (sure_dk >= 15 and sure_dk <= 90),
   odak text not null,
   tamamlandi boolean not null default false,
   sira integer not null default 0,
@@ -69,9 +69,10 @@ revoke all on public.gunluk_gorevler from anon;
 -- Profiller: Öğrenci sadece kendi profilini/kredisini okuyabilir (tarayıcıdan kredi değiştiremez)
 grant select on public.profiller to authenticated;
 
--- Planlar ve Görevler: Giriş yapan kullanıcı kendi satırlarını yönetebilir
-grant select, insert, update, delete on public.calisma_planlari to authenticated;
-grant select, insert, update, delete on public.gunluk_gorevler to authenticated;
+-- Planlar ve Görevler: Oluşturma (INSERT) yalnızca Backend atomik fonksiyonuyla yapılır;
+-- giriş yapan kullanıcı kendi satırlarını okuyabilir, güncelleyebilir (tik) ve silebilir
+grant select, update, delete on public.calisma_planlari to authenticated;
+grant select, update, delete on public.gunluk_gorevler to authenticated;
 
 -- Backend (service_role) tam erişim
 grant select, insert, update, delete on public.profiller to service_role;
@@ -91,12 +92,6 @@ create policy "calisma_planlari_select_own"
   to authenticated
   using ((select auth.uid()) = user_id);
 
-drop policy if exists "calisma_planlari_insert_own" on public.calisma_planlari;
-create policy "calisma_planlari_insert_own"
-  on public.calisma_planlari for insert
-  to authenticated
-  with check ((select auth.uid()) = user_id);
-
 drop policy if exists "calisma_planlari_update_own" on public.calisma_planlari;
 create policy "calisma_planlari_update_own"
   on public.calisma_planlari for update
@@ -115,12 +110,6 @@ create policy "gunluk_gorevler_select_own"
   on public.gunluk_gorevler for select
   to authenticated
   using ((select auth.uid()) = user_id);
-
-drop policy if exists "gunluk_gorevler_insert_own" on public.gunluk_gorevler;
-create policy "gunluk_gorevler_insert_own"
-  on public.gunluk_gorevler for insert
-  to authenticated
-  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "gunluk_gorevler_update_own" on public.gunluk_gorevler;
 create policy "gunluk_gorevler_update_own"
@@ -180,3 +169,147 @@ $$;
 
 revoke all on function public.kredi_dus(uuid) from public, anon, authenticated;
 grant execute on function public.kredi_dus(uuid) to service_role;
+
+-- 11. ATOMİK PLAN KAYDI + KREDİ DÜŞME FONKSİYONU (Tek ACID işleminde çalışır)
+create or replace function public.plani_kaydet_ve_kredi_dus(
+  hedef_user_id uuid,
+  hedef_baslik text,
+  hedef_dersler jsonb,
+  hedef_gunluk_saat numeric,
+  hedef_toplam_kalan_gun integer,
+  hedef_genel_strateji text,
+  hedef_gunun_ipuclari jsonb,
+  hedef_gorevler jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  kalan_kredi integer;
+  yeni_plan_id uuid;
+  yeni_created_at timestamptz;
+  kaydedilen_gorevler jsonb;
+begin
+  update public.profiller
+  set kredi = kredi - 1,
+      updated_at = now()
+  where id = hedef_user_id
+    and kredi > 0
+  returning kredi into kalan_kredi;
+
+  if kalan_kredi is null then
+    return null;
+  end if;
+
+  insert into public.calisma_planlari (
+    user_id,
+    baslik,
+    dersler,
+    gunluk_saat,
+    toplam_kalan_gun,
+    genel_strateji,
+    gunun_ipuclari
+  )
+  values (
+    hedef_user_id,
+    coalesce(nullif(trim(hedef_baslik), ''), 'Sınav Çalışma Planı'),
+    coalesce(hedef_dersler, '[]'::jsonb),
+    hedef_gunluk_saat,
+    hedef_toplam_kalan_gun,
+    hedef_genel_strateji,
+    coalesce(hedef_gunun_ipuclari, '{}'::jsonb)
+  )
+  returning id, created_at into yeni_plan_id, yeni_created_at;
+
+  with eklenenler as (
+    insert into public.gunluk_gorevler (
+      plan_id,
+      user_id,
+      tarih,
+      ders,
+      konu,
+      sure_dk,
+      odak,
+      tamamlandi,
+      sira
+    )
+    select
+      yeni_plan_id,
+      hedef_user_id,
+      (g->>'tarih')::date,
+      g->>'ders',
+      g->>'konu',
+      (g->>'sure_dk')::integer,
+      g->>'odak',
+      false,
+      coalesce((g->>'sira')::integer, 0)
+    from jsonb_array_elements(coalesce(hedef_gorevler, '[]'::jsonb)) as g
+    returning id, tarih, ders, konu, sure_dk, odak, tamamlandi, sira
+  )
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', id,
+        'tarih', tarih,
+        'ders', ders,
+        'konu', konu,
+        'sure_dk', sure_dk,
+        'odak', odak,
+        'tamamlandi', tamamlandi,
+        'sira', sira
+      )
+      order by tarih asc, sira asc
+    ),
+    '[]'::jsonb
+  )
+  into kaydedilen_gorevler
+  from eklenenler;
+
+  return jsonb_build_object(
+    'plan_id', yeni_plan_id,
+    'created_at', yeni_created_at,
+    'kalan_kredi', kalan_kredi,
+    'gorevler', kaydedilen_gorevler
+  );
+end;
+$$;
+
+revoke all on function public.plani_kaydet_ve_kredi_dus(
+  uuid, text, jsonb, numeric, integer, text, jsonb, jsonb
+) from public, anon, authenticated;
+
+grant execute on function public.plani_kaydet_ve_kredi_dus(
+  uuid, text, jsonb, numeric, integer, text, jsonb, jsonb
+) to service_role;
+
+-- 12. HAFTALIK 10 ÜCRETSİZ KREDİ OTOMATİK YENİLEME (pg_cron — Her Pazartesi 00:00 TR / Pazar 21:00 UTC)
+create extension if not exists pg_cron with schema pg_catalog;
+
+create or replace function private.haftalik_kredileri_yenile()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  guncellenen_sayi integer;
+begin
+  update public.profiller
+  set kredi = 10,
+      updated_at = now()
+  where kredi < 10;
+
+  get diagnostics guncellenen_sayi = row_count;
+  return guncellenen_sayi;
+end;
+$$;
+
+revoke all on function private.haftalik_kredileri_yenile() from public, anon, authenticated;
+
+select cron.schedule(
+  'haftalik-kredi-yenileme',
+  '0 21 * * 0',
+  $$select private.haftalik_kredileri_yenile();$$
+);

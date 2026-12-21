@@ -1,17 +1,31 @@
+import logging
 import os
 from pathlib import Path
 import requests
 from dotenv import load_dotenv
 from fastapi import HTTPException
 
+from schemas import (
+    CalismaPlaniResponse,
+    DersGirdisi,
+    KayitliCalismaBloku,
+    KayitliGunlukPlan,
+    PlanApiYaniti,
+    PlanKuralHatasi,
+)
+
+logger = logging.getLogger(__name__)
+
 ENV_DOSYASI = Path(__file__).parent / "ayarlar.env"
-load_dotenv(ENV_DOSYASI)
+if ENV_DOSYASI.exists():
+    load_dotenv(ENV_DOSYASI)
 
 PLACEHOLDER_SECRET = "BURAYA_SUPABASE_SECRET_KEY_YAPISTIR"
 
 
 def _ayar_al(ad: str) -> str:
-    load_dotenv(ENV_DOSYASI, override=True)
+    if ENV_DOSYASI.exists():
+        load_dotenv(ENV_DOSYASI, override=True)
     return os.getenv(ad, "").strip()
 
 
@@ -25,7 +39,7 @@ def _secret_headers() -> dict[str, str]:
     """Modern sb_secret_... ve klasik service_role JWT anahtarlarıyla uyumlu başlıklar."""
     secret = _ayar_al("SUPABASE_SECRET_KEY")
     if not secret or secret == PLACEHOLDER_SECRET:
-        raise ValueError(
+        raise PlanKuralHatasi(
             "SUPABASE_SECRET_KEY ayarlanmamış. Lütfen backend/ayarlar.env dosyasına "
             "Supabase Panel → Settings → API Keys sayfasından aldığın Secret key değerini yapıştır."
         )
@@ -51,9 +65,10 @@ def kullaniciyi_dogrula(authorization: str | None) -> dict:
     publishable_key = _ayar_al("SUPABASE_PUBLISHABLE_KEY")
 
     if not supabase_url or not publishable_key:
+        logger.error("SUPABASE_URL veya SUPABASE_PUBLISHABLE_KEY eksik.")
         raise HTTPException(
             status_code=500,
-            detail="Backend Supabase URL veya Publishable Key ayarlanmamış.",
+            detail="Sunucu kimlik doğrulama yapılandırması eksik.",
         )
 
     try:
@@ -65,10 +80,11 @@ def kullaniciyi_dogrula(authorization: str | None) -> dict:
             },
             timeout=10,
         )
-    except requests.RequestException as err:
+    except requests.RequestException:
+        logger.exception("Supabase Auth sunucusuna bağlanılamadı.")
         raise HTTPException(
             status_code=503,
-            detail=f"Supabase kimlik doğrulama sunucusuna ulaşılamadı: {err}",
+            detail="Kimlik doğrulama servisine şu an ulaşılamıyor. Lütfen tekrar dene.",
         )
 
     if resp.status_code != 200:
@@ -100,13 +116,15 @@ def kredi_kontrol_et(user_id: str, access_token: str) -> int:
             },
             timeout=10,
         )
-    except requests.RequestException as err:
+    except requests.RequestException:
+        logger.exception("Kredi kontrolü sırasında Supabase bağlantı hatası.")
         raise HTTPException(
             status_code=503,
-            detail=f"Kredi bilgisi kontrol edilirken bağlantı hatası oluştu: {err}",
+            detail="Kredi bilgisi kontrol edilemedi. Lütfen tekrar dene.",
         )
 
     if resp.status_code != 200:
+        logger.error("Kredi okuma hatası: HTTP %s", resp.status_code)
         raise HTTPException(
             status_code=500,
             detail="Kullanıcı kredi bilgisi okunamadı.",
@@ -129,31 +147,127 @@ def kredi_kontrol_et(user_id: str, access_token: str) -> int:
     return mevcut_kredi
 
 
-def kredi_dus(user_id: str) -> int:
+def _otomatik_baslik_uret(dersler: list[DersGirdisi]) -> str:
+    adlar = [d.ad for d in dersler if d.ad.strip()]
+    if not adlar:
+        return "Sınav Çalışma Planı"
+    ek = f" (+{len(adlar) - 2})" if len(adlar) > 2 else ""
+    return " & ".join(adlar[:2]) + ek
+
+
+def plani_kaydet_ve_kredi_dus(
+    user_id: str,
+    baslik: str,
+    dersler: list[DersGirdisi],
+    gunluk_saat: float,
+    plan: CalismaPlaniResponse,
+) -> PlanApiYaniti:
     """
-    Gemini planı BAŞARIYLA ürettikten sonra atomik Postgres fonksiyonuyla
-    kullanıcının kredisini 1 azaltır ve güncel kalan krediyi döndürür.
+    Planı (calisma_planlari + gunluk_gorevler) kaydetme ve 1 kredi düşme işlemini
+    tek bir atomik Postgres işleminde (ACID transaction) gerçekleştirir ve
+    oluşan görev ID'leriyle birlikte tam PlanApiYaniti nesnesini döndürür.
     """
     supabase_url = _ayar_al("SUPABASE_URL").rstrip("/")
     headers = _secret_headers()
 
-    resp = requests.post(
-        f"{supabase_url}/rest/v1/rpc/kredi_dus",
-        headers=headers,
-        json={"hedef_user_id": user_id},
-        timeout=10,
-    )
+    nihai_baslik = baslik.strip() or _otomatik_baslik_uret(dersler)
+    gunun_ipuclari = {
+        gun.tarih: gun.gunun_ipucu
+        for gun in plan.gunluk_plan
+        if gun.gunun_ipucu
+    }
 
-    if resp.status_code != 200:
-        raise RuntimeError(
-            f"Kredi düşme işlemi başarısız oldu ({resp.status_code}): {resp.text}"
+    gorevler_payload = []
+    for gun in plan.gunluk_plan:
+        for sira, blok in enumerate(gun.calisma_bloklari):
+            gorevler_payload.append(
+                {
+                    "tarih": gun.tarih,
+                    "ders": blok.ders,
+                    "konu": blok.konu,
+                    "sure_dk": blok.sure_dk,
+                    "odak": blok.odak,
+                    "sira": sira,
+                }
+            )
+
+    payload = {
+        "hedef_user_id": user_id,
+        "hedef_baslik": nihai_baslik,
+        "hedef_dersler": [d.model_dump() for d in dersler],
+        "hedef_gunluk_saat": float(gunluk_saat),
+        "hedef_toplam_kalan_gun": plan.toplam_kalan_gun,
+        "hedef_genel_strateji": plan.genel_strateji,
+        "hedef_gunun_ipuclari": gunun_ipuclari,
+        "hedef_gorevler": gorevler_payload,
+    }
+
+    try:
+        resp = requests.post(
+            f"{supabase_url}/rest/v1/rpc/plani_kaydet_ve_kredi_dus",
+            headers=headers,
+            json=payload,
+            timeout=15,
+        )
+    except requests.RequestException:
+        logger.exception("Atomik plan kaydı sırasında Supabase bağlantı hatası.")
+        raise HTTPException(
+            status_code=503,
+            detail="Plan veritabanına kaydedilirken bağlantı hatası oluştu; kredin düşülmedi.",
         )
 
-    kalan = resp.json()
-    if kalan is None:
+    if resp.status_code != 200:
+        logger.error(
+            "Atomik plan kaydı başarısız (HTTP %s): %s",
+            resp.status_code,
+            resp.text[:300],
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Plan veritabanına kaydedilemedi; kredin güvende, lütfen tekrar dene.",
+        )
+
+    sonuc = resp.json()
+    if sonuc is None:
         raise HTTPException(
             status_code=402,
             detail="Ücretsiz planlama kredin tükendi (0 Kredi).",
         )
 
-    return int(kalan)
+    # Kaydedilen gerçek görev ID'lerini tarih bazında tekrar günlük plana dönüştür
+    gun_haritasi: dict[str, list[KayitliCalismaBloku]] = {}
+    for g in sonuc.get("gorevler") or []:
+        tarih_str = str(g["tarih"])
+        gun_haritasi.setdefault(tarih_str, []).append(
+            KayitliCalismaBloku(
+                id=str(g["id"]),
+                ders=g["ders"],
+                konu=g["konu"],
+                sure_dk=int(g["sure_dk"]),
+                odak=g["odak"],
+                tamamlandi=bool(g.get("tamamlandi", False)),
+            )
+        )
+
+    kayitli_gunler = [
+        KayitliGunlukPlan(
+            tarih=tarih_str,
+            calisma_bloklari=blok_listesi,
+            gunun_ipucu=gunun_ipuclari.get(tarih_str, ""),
+        )
+        for tarih_str, blok_listesi in gun_haritasi.items()
+    ]
+
+    plan_id_str = str(sonuc["plan_id"])
+    return PlanApiYaniti(
+        id=plan_id_str,
+        plan_id=plan_id_str,
+        baslik=nihai_baslik,
+        dersler=dersler,
+        gunluk_saat=float(gunluk_saat),
+        toplam_kalan_gun=plan.toplam_kalan_gun,
+        genel_strateji=plan.genel_strateji,
+        created_at=str(sonuc.get("created_at", "")),
+        kalan_kredi=int(sonuc["kalan_kredi"]),
+        gunluk_plan=kayitli_gunler,
+    )

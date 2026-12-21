@@ -1,33 +1,43 @@
+import logging
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from auth_service import (
-    kredi_dus,
     kredi_kontrol_et,
     kullaniciyi_dogrula,
+    plani_kaydet_ve_kredi_dus,
     supabase_secret_hazir,
 )
 from gemini_service import DEFAULT_MODEL, plan_olustur, plani_yeniden_dengele
-from schemas import PlanApiYaniti, PlanOlusturIstegi, YenidenDengeleIstegi
+from schemas import PlanApiYaniti, PlanKuralHatasi, PlanOlusturIstegi, YenidenDengeleIstegi
+
+logger = logging.getLogger(__name__)
 
 ENV_DOSYASI = Path(__file__).parent / "ayarlar.env"
-load_dotenv(ENV_DOSYASI)
+if ENV_DOSYASI.exists():
+    load_dotenv(ENV_DOSYASI)
 
 app = FastAPI(
     title="Sınav Takvimi Planlayıcı API",
     description="LLM (Gemini) destekli kişiye özel sınav çalışma takvimi arka ucu.",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 # Frontend (React/Vite) ile Backend'in güvenli şekilde konuşması için CORS ayarı
+ek_adresler = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        *ek_adresler,
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -35,10 +45,23 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+    """Pydantic doğrulama hatalarını arayüzün doğrudan gösterebileceği sade Türkçe metne çevirir."""
+    mesajlar = []
+    for err in exc.errors():
+        msg = str(err.get("msg", "")).removeprefix("Value error, ")
+        if msg:
+            mesajlar.append(msg)
+    detay = mesajlar[0] if mesajlar else "Girilen ders veya tarih bilgileri geçersiz."
+    return JSONResponse(status_code=400, content={"detail": detay})
+
+
 @app.get("/api/health")
 def health_check():
     """Sunucunun, Gemini API anahtarının ve Supabase secret anahtarının durumunu kontrol eder."""
-    load_dotenv(ENV_DOSYASI, override=True)
+    if ENV_DOSYASI.exists():
+        load_dotenv(ENV_DOSYASI, override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     api_key_hazir = bool(api_key) and api_key != "BURAYA_API_ANAHTARINI_YAPISTIR"
     return {
@@ -54,7 +77,7 @@ def create_plan(
     istek: PlanOlusturIstegi,
     authorization: str | None = Header(default=None),
 ):
-    """Kimliği doğrulanmış ve kredisi yeterli öğrenci için çalışma takvimi üretir (1 kredi)."""
+    """Kimliği doğrulanmış öğrenci için takvim üretir ve atomik olarak kaydedip 1 kredi düşer."""
     kullanici = kullaniciyi_dogrula(authorization)
     kredi_kontrol_et(kullanici["id"], kullanici["access_token"])
 
@@ -66,18 +89,24 @@ def create_plan(
 
     try:
         plan = plan_olustur(istek)
-        kalan = kredi_dus(kullanici["id"])
-        return PlanApiYaniti(**plan.model_dump(), kalan_kredi=kalan)
+        return plani_kaydet_ve_kredi_dus(
+            user_id=kullanici["id"],
+            baslik=istek.baslik,
+            dersler=istek.dersler,
+            gunluk_saat=istek.gunluk_saat,
+            plan=plan,
+        )
     except HTTPException:
         raise
-    except ValueError as err:
+    except PlanKuralHatasi as err:
         raise HTTPException(status_code=400, detail=str(err))
     except RuntimeError as err:
         raise HTTPException(status_code=503, detail=str(err))
-    except Exception as err:
+    except Exception:
+        logger.exception("Plan oluşturulurken beklenmeyen sunucu hatası.")
         raise HTTPException(
             status_code=500,
-            detail=f"Plan oluşturulurken bir hata oluştu: {err}",
+            detail="Plan oluşturulurken beklenmeyen bir sunucu hatası oluştu. Lütfen biraz sonra tekrar dene.",
         )
 
 
@@ -86,7 +115,7 @@ def rebalance_plan(
     istek: YenidenDengeleIstegi,
     authorization: str | None = Header(default=None),
 ):
-    """Kaçırılan günler veya yetişmeyen konular için takvimi yeniden dengeler (1 kredi)."""
+    """Kaçırılan günler veya yetişmeyen konular için takvimi yeniden dengeler ve atomik kaydeder."""
     kullanici = kullaniciyi_dogrula(authorization)
     kredi_kontrol_et(kullanici["id"], kullanici["access_token"])
 
@@ -98,16 +127,22 @@ def rebalance_plan(
 
     try:
         plan = plani_yeniden_dengele(istek)
-        kalan = kredi_dus(kullanici["id"])
-        return PlanApiYaniti(**plan.model_dump(), kalan_kredi=kalan)
+        return plani_kaydet_ve_kredi_dus(
+            user_id=kullanici["id"],
+            baslik=istek.baslik,
+            dersler=istek.dersler,
+            gunluk_saat=istek.gunluk_saat,
+            plan=plan,
+        )
     except HTTPException:
         raise
-    except ValueError as err:
+    except PlanKuralHatasi as err:
         raise HTTPException(status_code=400, detail=str(err))
     except RuntimeError as err:
         raise HTTPException(status_code=503, detail=str(err))
-    except Exception as err:
+    except Exception:
+        logger.exception("Plan yeniden dengelenirken beklenmeyen sunucu hatası.")
         raise HTTPException(
             status_code=500,
-            detail=f"Plan yeniden dengelenirken bir hata oluştu: {err}",
+            detail="Plan yeniden dengelenirken beklenmeyen bir sunucu hatası oluştu. Lütfen biraz sonra tekrar dene.",
         )

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Calendar,
+  CalendarPlus,
   CheckCircle2,
   Circle,
   Clock,
@@ -20,18 +21,97 @@ import { supabase } from './supabaseClient'
 import {
   gorevDurumGuncelle,
   planDetayGetir,
-  planiKaydet,
   planiSil,
   planlariListele,
 } from './planService'
 import AuthScreen from './components/AuthScreen'
+import TakvimIndirModal from './components/TakvimIndirModal'
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
+const API_BASE =
+  import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
+
+async function guvenliJsonOku(response) {
+  const metin = await response.text()
+  if (!metin) return {}
+  try {
+    return JSON.parse(metin)
+  } catch {
+    return {
+      detail: 'Sunucu geçici olarak geçersiz yanıt döndürdü. Lütfen biraz sonra tekrar dene.',
+    }
+  }
+}
 
 function getFutureDate(daysAhead) {
   const d = new Date()
   d.setDate(d.getDate() + daysAhead)
-  return d.toISOString().split('T')[0]
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function turkceKucuk(metin) {
+  return (metin || '').replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase().trim()
+}
+
+function dersListesiniDogrula(gecerliDersler, bugunIso) {
+  if (gecerliDersler.length === 0) {
+    return 'Lütfen en az bir ders adı ve sınav tarihi gir.'
+  }
+
+  const maksIso = getFutureDate(365)
+  const gorulenler = new Set()
+
+  for (const d of gecerliDersler) {
+    if (!/[a-zA-Z0-9ğüşıöçĞÜŞİÖÇ]/.test(d.ad)) {
+      return 'Ders adı yalnızca özel karakterlerden oluşamaz.'
+    }
+    const anahtar = turkceKucuk(d.ad)
+    if (gorulenler.has(anahtar)) {
+      return `'${d.ad}' dersi birden fazla kez eklenmiş. Aynı dersi tek kartta toplayabilirsin.`
+    }
+    gorulenler.add(anahtar)
+
+    if (d.sinav_tarihi < bugunIso) {
+      return `'${d.ad}' dersinin sınav tarihi (${d.sinav_tarihi}) geçmişte kalmış. Lütfen güncel bir tarih seç.`
+    }
+    if (d.sinav_tarihi > maksIso) {
+      return `'${d.ad}' dersinin sınav tarihi 1 yıldan daha uzak olamaz.`
+    }
+  }
+  return null
+}
+
+function planDegisiklikKontrolu({ plan, aktifDersler, gunlukSaat, tamamlananSayisi, bugunIso }) {
+  // 1. En az bir görev tamamlandıysa kalanlar yeniden dengelenebilir
+  if (tamamlananSayisi > 0) return true
+
+  // 2. Plandaki ilk çalışma gününün tarihi geçtiyse (kaçırılan gün varsa) dengelenebilir
+  const ilkGunTarihi = plan?.gunluk_plan?.[0]?.tarih
+  if (ilkGunTarihi && ilkGunTarihi < bugunIso) return true
+
+  // 3. Günlük çalışma saati değiştiyse dengelenebilir
+  if (Number(plan?.gunluk_saat) !== Number(gunlukSaat)) return true
+
+  // 4. Ders listesi (ad, tarih, zorluk veya konular) değiştiyse dengelenebilir
+  const kayitliDersler = plan?.dersler || []
+  if (kayitliDersler.length !== aktifDersler.length) return true
+
+  for (let i = 0; i < aktifDersler.length; i += 1) {
+    const k = kayitliDersler[i] || {}
+    const a = aktifDersler[i]
+    if (
+      turkceKucuk(k.ad) !== turkceKucuk(a.ad) ||
+      (k.sinav_tarihi || '') !== a.sinav_tarihi ||
+      Number(k.zorluk) !== Number(a.zorluk) ||
+      (k.konular || '').trim() !== a.konular
+    ) {
+      return true
+    }
+  }
+
+  return false
 }
 
 function formatTurkishDate(isoDate) {
@@ -101,7 +181,10 @@ export default function App() {
   // Yükleme ve hata durumları
   const [yukleniyor, setYukleniyor] = useState(false)
   const [dengeleniyor, setDengeleniyor] = useState(false)
+  const [icsModalAcik, setIcsModalAcik] = useState(false)
+  const [krediBilgiAcik, setKrediBilgiAcik] = useState(false)
   const [hata, setHata] = useState('')
+  const [dengelemeUyarisi, setDengelemeUyarisi] = useState('')
   const [sunucuDurumu, setSunucuDurumu] = useState({
     bagli: false,
     apiKeyHazir: false,
@@ -207,6 +290,7 @@ export default function App() {
   }
 
   const dersGuncelle = (id, alan, deger) => {
+    setDengelemeUyarisi('')
     setDersler((prev) =>
       prev.map((d) => (d.id === id ? { ...d, [alan]: deger } : d))
     )
@@ -268,6 +352,7 @@ export default function App() {
 
   // Tik atıldığında anında arayüzü güncelle ve Supabase'e kaydet
   const blokToggle = async (gorevId, mevcutDurum) => {
+    setDengelemeUyarisi('')
     const yeniDurum = !mevcutDurum
 
     const durumUygula = (hedefDurum) => {
@@ -309,8 +394,10 @@ export default function App() {
         konular: konular.trim(),
       }))
 
-    if (gecerliDersler.length === 0) {
-      setHata('Lütfen en az bir ders adı ve sınav tarihi gir.')
+    const bugunIso = getFutureDate(0)
+    const dogrulamaHatasi = dersListesiniDogrula(gecerliDersler, bugunIso)
+    if (dogrulamaHatasi) {
+      setHata(dogrulamaHatasi)
       return
     }
 
@@ -330,12 +417,13 @@ export default function App() {
           Authorization: `Bearer ${guncelOturum.access_token}`,
         },
         body: JSON.stringify({
+          baslik: planBasligi.trim(),
           dersler: gecerliDersler,
           gunluk_saat: Number(gunlukSaat),
         }),
       })
 
-      const data = await response.json()
+      const data = await guvenliJsonOku(response)
       if (!response.ok) {
         throw new Error(data.detail || 'Plan oluşturulurken bir hata oluştu.')
       }
@@ -344,18 +432,20 @@ export default function App() {
         setKredi(data.kalan_kredi)
       }
 
-      // Üretilen planı veritabanına (calisma_planlari + gunluk_gorevler) kaydet
-      const kayitliPlan = await planiKaydet({
-        userId: session.user.id,
-        baslik: planBasligi,
-        dersler: gecerliDersler,
-        gunlukSaat: Number(gunlukSaat),
-        planData: data,
-      })
-
-      setPlan(kayitliPlan)
+      // Yanıt doğrudan veritabanı görev ID'lerini içerir; ikinci bir okuma isteğine gerek yoktur
+      setPlan(data)
       setPlanBasligi('')
-      await gecmisListeyiYenile()
+      setGecmisPlanlar((prev) => [
+        {
+          id: data.id,
+          baslik: data.baslik,
+          toplam_kalan_gun: data.toplam_kalan_gun,
+          gunluk_saat: data.gunluk_saat,
+          created_at: data.created_at || new Date().toISOString(),
+        },
+        ...prev.filter((p) => p.id !== data.id),
+      ])
+      gecmisListeyiYenile().catch(() => {})
       takvimRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (err) {
       setHata(err.message || 'Sunucuya bağlanılamadı.')
@@ -367,17 +457,28 @@ export default function App() {
   const handleYenidenDengele = async () => {
     if (!plan) return
     setHata('')
-    setDengeleniyor(true)
+    setDengelemeUyarisi('')
 
     const eksikKonular = []
+    let tamamlananSayisi = 0
     plan.gunluk_plan.forEach((gun) => {
       gun.calisma_bloklari.forEach((blok) => {
         if (!blok.tamamlandi) {
           eksikKonular.push(`${blok.ders}: ${blok.konu} (${blok.sure_dk} dk)`)
+        } else {
+          tamamlananSayisi += 1
         }
       })
     })
 
+    if (eksikKonular.length === 0) {
+      setDengelemeUyarisi(
+        'Harika! Bu plandaki tüm çalışma bloklarını zaten tamamladın; yeniden dengelenecek eksik konu kalmadı.'
+      )
+      return
+    }
+
+    const bugunIso = getFutureDate(0)
     const gecerliDersler = dersler
       .filter((d) => d.ad.trim() && d.sinav_tarihi)
       .map(({ ad, sinav_tarihi, zorluk, konular }) => ({
@@ -387,6 +488,35 @@ export default function App() {
         konular: konular.trim(),
       }))
 
+    const aktifDersler = gecerliDersler.filter((d) => d.sinav_tarihi >= bugunIso)
+    if (aktifDersler.length === 0) {
+      setDengelemeUyarisi(
+        'Bu plandaki tüm sınavların tarihi geçmiş; yeniden dengelenecek aktif sınav kalmamış.'
+      )
+      return
+    }
+
+    const dogrulamaHatasi = dersListesiniDogrula(aktifDersler, bugunIso)
+    if (dogrulamaHatasi) {
+      setDengelemeUyarisi(dogrulamaHatasi)
+      return
+    }
+
+    const degisiklikVar = planDegisiklikKontrolu({
+      plan,
+      aktifDersler,
+      gunlukSaat,
+      tamamlananSayisi,
+      bugunIso,
+    })
+
+    if (!degisiklikVar) {
+      setDengelemeUyarisi('Takvimde henüz hiçbir değişiklik yok.')
+      return
+    }
+
+    setDengeleniyor(true)
+
     try {
       const {
         data: { session: guncelOturum },
@@ -395,6 +525,11 @@ export default function App() {
         throw new Error('Oturum süresi dolmuş. Lütfen tekrar giriş yap.')
       }
 
+      const kokBaslik = (plan.baslik || 'Sınav Çalışma Planı')
+        .replace(/ \(Dengelenmiş\)$/, '')
+        .slice(0, 105)
+        .trim()
+
       const response = await fetch(`${API_BASE}/api/yeniden-dengele`, {
         method: 'POST',
         headers: {
@@ -402,7 +537,8 @@ export default function App() {
           Authorization: `Bearer ${guncelOturum.access_token}`,
         },
         body: JSON.stringify({
-          dersler: gecerliDersler,
+          baslik: `${kokBaslik} (Dengelenmiş)`,
+          dersler: aktifDersler,
           gunluk_saat: Number(gunlukSaat),
           tamamlanmayan_konular: eksikKonular.slice(0, 15),
           not_aciklama:
@@ -410,7 +546,7 @@ export default function App() {
         }),
       })
 
-      const data = await response.json()
+      const data = await guvenliJsonOku(response)
       if (!response.ok) {
         throw new Error(data.detail || 'Yeniden dengeleme başarısız oldu.')
       }
@@ -419,16 +555,19 @@ export default function App() {
         setKredi(data.kalan_kredi)
       }
 
-      const kayitliPlan = await planiKaydet({
-        userId: session.user.id,
-        baslik: `${plan.baslik.replace(/ \(Dengelenmiş\)$/, '')} (Dengelenmiş)`,
-        dersler: gecerliDersler,
-        gunlukSaat: Number(gunlukSaat),
-        planData: data,
-      })
-
-      setPlan(kayitliPlan)
-      await gecmisListeyiYenile()
+      // Yanıt doğrudan kaydedilmiş görev ID'lerini içerir; ikinci istek hatası riski sıfırdır
+      setPlan(data)
+      setGecmisPlanlar((prev) => [
+        {
+          id: data.id,
+          baslik: data.baslik,
+          toplam_kalan_gun: data.toplam_kalan_gun,
+          gunluk_saat: data.gunluk_saat,
+          created_at: data.created_at || new Date().toISOString(),
+        },
+        ...prev.filter((p) => p.id !== data.id),
+      ])
+      gecmisListeyiYenile().catch(() => {})
       takvimRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (err) {
       setHata(err.message || 'Sunucuya bağlanılamadı.')
@@ -509,11 +648,33 @@ export default function App() {
                   : 'API Anahtarı Bekleniyor'}
             </span>
 
-            {/* Kalan Kredi Rozeti */}
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-700">
-              <Coins className="h-3.5 w-3.5" />
-              {kredi !== null ? `${kredi} Kredi` : '...'}
-            </span>
+            {/* Kalan Kredi Rozeti ve Anında Açılan Bilgi Balonu */}
+            <div
+              className="relative"
+              onMouseEnter={() => setKrediBilgiAcik(true)}
+              onMouseLeave={() => setKrediBilgiAcik(false)}
+            >
+              <button
+                type="button"
+                onClick={() => setKrediBilgiAcik((v) => !v)}
+                onBlur={() => setKrediBilgiAcik(false)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-700 transition hover:bg-indigo-100"
+              >
+                <Coins className="h-3.5 w-3.5" />
+                {kredi !== null ? `${kredi} Kredi` : '...'}
+              </button>
+
+              {krediBilgiAcik && (
+                <div className="absolute top-full right-0 z-30 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-3 text-left text-xs shadow-lg">
+                  <p className="font-semibold text-slate-900">Haftalık Ücretsiz Kredi</p>
+                  <p className="mt-1 leading-relaxed text-slate-600">
+                    Her yeni plan ve yeniden dengeleme 1 kredi kullanır. Kredin her{' '}
+                    <strong className="text-indigo-700">Pazartesi 00:00&apos;da</strong> otomatik
+                    olarak <strong>10&apos;a</strong> tamamlanır.
+                  </p>
+                </div>
+              )}
+            </div>
 
             {/* Kullanıcı E-posta ve Çıkış */}
             <span className="hidden text-slate-500 md:inline">{session.user.email}</span>
@@ -599,6 +760,7 @@ export default function App() {
                 </label>
                 <input
                   type="text"
+                  maxLength={100}
                   placeholder="Örn: 2026 Güz Finalleri"
                   value={planBasligi}
                   onChange={(e) => setPlanBasligi(e.target.value)}
@@ -650,6 +812,8 @@ export default function App() {
                         <input
                           type="date"
                           required
+                          min={getFutureDate(0)}
+                          max={getFutureDate(365)}
                           value={ders.sinav_tarihi}
                           onChange={(e) =>
                             dersGuncelle(ders.id, 'sinav_tarihi', e.target.value)
@@ -714,7 +878,10 @@ export default function App() {
                   max="10"
                   step="0.5"
                   value={gunlukSaat}
-                  onChange={(e) => setGunlukSaat(Number(e.target.value))}
+                  onChange={(e) => {
+                    setDengelemeUyarisi('')
+                    setGunlukSaat(Number(e.target.value))
+                  }}
                   className="w-full accent-indigo-600"
                 />
                 <div className="flex justify-between text-[11px] text-slate-400">
@@ -723,6 +890,13 @@ export default function App() {
                   <span>10 saat</span>
                 </div>
               </div>
+
+              {dersler.some((d) => d.sinav_tarihi > getFutureDate(14)) && (
+                <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs text-indigo-800">
+                  Sınavlarına 14 günden fazla süre olduğu için en kritik ve öncelikli{' '}
+                  <strong>ilk 14 gün</strong> detaylı olarak planlanacaktır.
+                </div>
+              )}
 
               {hata && (
                 <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700">
@@ -741,7 +915,7 @@ export default function App() {
                     Takvim Hazırlanıyor ve Kaydediliyor...
                   </>
                 ) : kredi === 0 ? (
-                  'Ücretsiz Kredin Tükendi (0 Kredi)'
+                  "Haftalık Kredin Tükendi (Pazartesi 00:00'da Yenilenir)"
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
@@ -840,24 +1014,41 @@ export default function App() {
                       </h2>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleYenidenDengele}
-                      disabled={dengeleniyor || kredi === 0}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
-                      />
-                      {dengeleniyor
-                        ? 'Dengeleniyor...'
-                        : 'Yetişmedi — Yeniden Dengele (1 Kredi)'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIcsModalAcik(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                        Takvime Aktar (.ics)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleYenidenDengele}
+                        disabled={dengeleniyor || kredi === 0}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${dengeleniyor ? 'animate-spin' : ''}`}
+                        />
+                        {dengeleniyor
+                          ? 'Dengeleniyor...'
+                          : 'Yetişmedi — Yeniden Dengele (1 Kredi)'}
+                      </button>
+                    </div>
                   </div>
 
                   <p className="mt-2 text-sm leading-relaxed text-slate-600">
                     {plan.genel_strateji}
                   </p>
+
+                  {dengelemeUyarisi && (
+                    <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                      {dengelemeUyarisi}
+                    </div>
+                  )}
 
                   {/* İlerleme Çubuğu */}
                   <div className="mt-4">
@@ -970,6 +1161,12 @@ export default function App() {
           </section>
         </div>
       </main>
+
+      <TakvimIndirModal
+        plan={plan}
+        acik={icsModalAcik}
+        onKapat={() => setIcsModalAcik(false)}
+      />
     </div>
   )
 }

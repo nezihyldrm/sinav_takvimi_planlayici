@@ -18,6 +18,7 @@ frontend/dist/
 donemlik-proje-rehberi.md
 yol-haritasi.md
 /*.png
+/*.html
 
 # macOS
 .DS_Store
