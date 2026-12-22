@@ -4,22 +4,22 @@ export const AURORA_PALETLERI = [
   {
     id: 'kuzey',
     ad: 'Kuzey Işığı',
-    renkler: ['#7c6ff6', '#2bb8c9', '#e0749c', '#eab308', '#38bdf8'],
+    renkler: ['#7c6ff6', '#2bb8c9', '#e0749c', '#d97706', '#38bdf8'],
   },
   {
     id: 'safir',
     ad: 'Safir & Kehribar',
-    renkler: ['#4b83f2', '#22b59b', '#e89b3e', '#a855f7', '#ec4899'],
+    renkler: ['#4b83f2', '#22b59b', '#d97706', '#a855f7', '#ec4899'],
   },
   {
     id: 'safak',
     ad: 'Şafak',
-    renkler: ['#e26d5a', '#8c6ff0', '#38a89d', '#e5a93b', '#4b83f2'],
+    renkler: ['#e26d5a', '#8c6ff0', '#2e9e93', '#d97706', '#4b83f2'],
   },
   {
     id: 'zumrut',
     ad: 'Zümrüt & İndigo',
-    renkler: ['#28b487', '#5c7cfa', '#d97757', '#a855f7', '#2bb8c9'],
+    renkler: ['#24a379', '#5c7cfa', '#d97757', '#a855f7', '#22a6b8'],
   },
 ]
 
@@ -58,7 +58,6 @@ export function temayiUygula(tema, paletId) {
     document.body.style.backgroundColor = bgHex
   }
 
-  // iOS Safari ve Android Chrome üst/alt bar rengini senkronla
   const meta = document.getElementById('meta-theme-color')
   if (meta) {
     meta.setAttribute('content', bgHex)
@@ -81,6 +80,11 @@ export function temayiUygula(tema, paletId) {
 
 export function turkceAnahtar(metin) {
   return (metin || '').replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase().trim()
+}
+
+// Açık modda sarı/açık ders renklerinin kontrastını WCAG AA düzeyine taşır
+export function okunakliDersMetinRengi(renkVar) {
+  return `color-mix(in srgb, ${renkVar} 68%, var(--text))`
 }
 
 // Plandaki her derse tutarlı bir renk değişkeni (--c1 .. --c5) atar

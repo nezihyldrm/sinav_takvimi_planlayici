@@ -8,6 +8,7 @@ import {
   SkipForward,
 } from 'lucide-react'
 import { PomodoroNoktalari } from './PomodoroKart'
+import { okunakliDersMetinRengi } from '../theme'
 import {
   POMODORO_ASAMA_ETIKETLERI,
   pomodoroToplamHesapla,
@@ -24,6 +25,7 @@ export default function PomodoroSekmesi({
   toplamSn,
   calisiyor,
   odakSayaci,
+  toplamOdakDk,
   pomoSayilari,
   onAsamaSec,
   onBaslatDuraklat,
@@ -282,7 +284,7 @@ export default function PomodoroSekmesi({
             style={{ backgroundColor: 'var(--surface-subtle)' }}
           >
             <p className="font-mono-num text-xl font-bold" style={{ color: 'var(--c2)' }}>
-              {odakSayaci * ayarlar.odakDk} dk
+              {toplamOdakDk} dk
             </p>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
               Toplam Odak
@@ -355,7 +357,13 @@ export default function PomodoroSekmesi({
                         {g.konu}
                       </p>
                       <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                        <span style={{ color: renk }}>{g.ders}</span> · {g.sure_dk} dk
+                        <span
+                          className="font-medium"
+                          style={{ color: okunakliDersMetinRengi(renk) }}
+                        >
+                          {g.ders}
+                        </span>{' '}
+                        · {g.sure_dk} dk
                       </p>
                     </div>
 

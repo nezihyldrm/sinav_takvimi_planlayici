@@ -25,10 +25,14 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
 
   const dialogRef = useRef(null)
   const kapatButonRef = useRef(null)
-
-  // Klavye erişilebilirliği: açılışta odaklama, Escape ile kapatma, Tab odak tuzağı ve kapanışta odağı geri verme
+  const onKapatRef = useRef(onKapat)
   useEffect(() => {
-    if (!acik || !plan) return
+    onKapatRef.current = onKapat
+  }, [onKapat])
+
+  // Klavye erişilebilirliği: YALNIZCA pencere açıldığında odağı alır (sayaç her saniye işlese bile odağı çalmaz)
+  useEffect(() => {
+    if (!acik) return
 
     const oncekiOdak = document.activeElement
     kapatButonRef.current?.focus()
@@ -36,7 +40,7 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onKapat()
+        onKapatRef.current?.()
         return
       }
 
@@ -66,7 +70,7 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
         oncekiOdak.focus()
       }
     }
-  }, [acik, plan, onKapat])
+  }, [acik])
 
   const onizleme = useMemo(() => {
     if (!plan || !acik) return { etkinlikSayisi: 0 }
@@ -295,7 +299,11 @@ export default function TakvimIndirModal({ plan, acik, onKapat }) {
           </div>
 
           {hata && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium text-rose-500">
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium"
+              style={{ color: 'var(--alert-rose-text)' }}
+            >
               {hata}
             </div>
           )}

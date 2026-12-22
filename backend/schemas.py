@@ -19,6 +19,29 @@ def _turkce_kucuk(metin: str) -> str:
     return metin.replace("İ", "i").replace("I", "ı").lower().strip()
 
 
+def _iso_tarih_dogrula(deger: str, alan_adi: str = "Sınav tarihi") -> str:
+    """Yalnızca katı YYYY-AA-GG biçimini kabul eder (20270105 gibi tiresiz biçimleri reddeder)."""
+    temiz = (deger or "").strip()
+    if len(temiz) != 10 or temiz[4] != "-" or temiz[7] != "-":
+        raise ValueError(f"Geçersiz {alan_adi.lower()} formatı: '{deger}' (YYYY-AA-GG olmalı).")
+    try:
+        dt = date.fromisoformat(temiz)
+    except ValueError:
+        raise ValueError(f"Geçersiz {alan_adi.lower()} formatı: '{deger}' (YYYY-AA-GG olmalı).")
+    return dt.isoformat()
+
+
+def _konu_listesi_temizle(v: object, maks_oge: int = 60) -> list[str]:
+    if not isinstance(v, list):
+        return []
+    temiz: list[str] = []
+    for oge in v[:maks_oge]:
+        metin = " ".join(str(oge).split())[:160]
+        if metin:
+            temiz.append(metin)
+    return temiz
+
+
 # --- GİRDİ (REQUEST) ŞEMALARI ---
 
 class DersGirdisi(BaseModel):
@@ -39,12 +62,7 @@ class DersGirdisi(BaseModel):
     @field_validator("sinav_tarihi")
     @classmethod
     def tarih_formati_dogrula(cls, v: str) -> str:
-        temiz = v.strip()
-        try:
-            date.fromisoformat(temiz)
-        except ValueError:
-            raise ValueError(f"Geçersiz sınav tarihi formatı: '{v}' (YYYY-AA-GG olmalı).")
-        return temiz
+        return _iso_tarih_dogrula(v, "Sınav tarihi")
 
     @field_validator("konular")
     @classmethod
@@ -86,13 +104,11 @@ class PlanOlusturIstegi(BaseModel):
     def tarih_ve_ders_kurallarini_dogrula(self):
         bugun = turkiye_bugun()
         if self.baslangic_tarihi:
-            try:
-                referans = date.fromisoformat(self.baslangic_tarihi.strip())
-            except ValueError:
-                raise ValueError("Geçersiz başlangıç tarihi formatı (YYYY-AA-GG olmalı).")
+            norm_bas = _iso_tarih_dogrula(self.baslangic_tarihi, "Başlangıç tarihi")
+            referans = date.fromisoformat(norm_bas)
             if referans < bugun:
                 raise ValueError("Başlangıç tarihi geçmişte olamaz.")
-            self.baslangic_tarihi = referans.isoformat()
+            self.baslangic_tarihi = norm_bas
         else:
             referans = bugun
 
@@ -114,13 +130,29 @@ class PlanOlusturIstegi(BaseModel):
 
 class YenidenDengeleIstegi(BaseModel):
     """Kaçırılan veya tamamlanamayan konular için yeniden dengeleme isteği."""
+    plan_id: str | None = Field(default=None, max_length=64, description="Mevcut kayıtlı planın UUID kimliği")
     baslik: str = Field(default="", max_length=120, description="İsteğe bağlı plan başlığı")
     dersler: list[DersGirdisi] = Field(..., min_length=1, max_length=12)
     gunluk_saat: float = Field(..., ge=0.5, le=10.0)
     tamamlanmayan_konular: list[str] = Field(
         default_factory=list,
-        max_length=15,
-        description="Yetişmeyen veya kaçırılan ders/konu listesi (en fazla 15 öğe)",
+        max_length=60,
+        description="Yetişmeyen veya kalan ders/konu listesi (en fazla 60 öğe)",
+    )
+    tamamlanan_konular: list[str] = Field(
+        default_factory=list,
+        max_length=60,
+        description="Öğrencinin bu planda tamamladığı konular (tekrar planlanmaması için)",
+    )
+    bugun_tamamlanan_dk: int = Field(
+        default=0,
+        ge=0,
+        le=720,
+        description="Öğrencinin bugün zaten tamamladığı çalışma süresi (dakika)",
+    )
+    baslangic_yarindan: bool = Field(
+        default=False,
+        description="Bugün hiç çalışılamadıysa planlamayı yarından başlat",
     )
     not_aciklama: str = Field(
         default="Bugün çalışamadım, kalan günlere dengeli şekilde dağıt.",
@@ -130,14 +162,12 @@ class YenidenDengeleIstegi(BaseModel):
     @field_validator("tamamlanmayan_konular", mode="before")
     @classmethod
     def tamamlanmayan_konulari_sinirla(cls, v: object) -> list[str]:
-        if not isinstance(v, list):
-            return []
-        temiz: list[str] = []
-        for oge in v[:15]:
-            metin = str(oge).strip()[:160]
-            if metin:
-                temiz.append(metin)
-        return temiz
+        return _konu_listesi_temizle(v, maks_oge=60)
+
+    @field_validator("tamamlanan_konular", mode="before")
+    @classmethod
+    def tamamlanan_konulari_sinirla(cls, v: object) -> list[str]:
+        return _konu_listesi_temizle(v, maks_oge=60)
 
     @field_validator("baslik", mode="before")
     @classmethod
@@ -169,14 +199,36 @@ class YenidenDengeleIstegi(BaseModel):
         return self
 
 
-# --- ÇIKTI (RESPONSE / GEMINI STRUCTURED OUTPUT) ŞEMALARI ---
+# --- HAM GEMINI ŞEMASI (Tek bir 95 dk blok yüzünden tüm planın çöpe gitmesini önler;
+#     _plani_dogrula_ve_duzelt ardından kesin 15-90 dk CalismaBloku üretir) ---
 
-class CalismaBloku(BaseModel):
-    """Bir gün içindeki tek bir Pomodoro / çalışma bloğu."""
+class HamCalismaBloku(BaseModel):
     ders: str = Field(..., description="Ders adı")
     konu: str = Field(..., description="Çalışılacak spesifik konu veya alt başlık")
-    sure_dk: int = Field(..., ge=15, le=90, description="Blok süresi (15-90 dakika arası, örn: 25, 45, 60, 75, 90)")
-    odak: str = Field(..., description="Çalışma türü (örn: Konu Anlatımı, Soru Çözümü, Konu Tekrarı, Deneme)")
+    sure_dk: int = Field(..., ge=5, le=240, description="Blok süresi (tercihen 25-90 dakika arası)")
+    odak: str = Field(..., description="Çalışma türü (Konu Anlatımı, Soru Çözümü, Konu Tekrarı, Çıkmış Soru / Deneme)")
+
+
+class HamGunlukPlan(BaseModel):
+    tarih: str = Field(..., description="YYYY-AA-GG formatında tarih")
+    calisma_bloklari: list[HamCalismaBloku]
+    gunun_ipucu: str = Field(..., description="O güne özel kısa, motive edici çalışma ipucu")
+
+
+class HamCalismaPlaniResponse(BaseModel):
+    toplam_kalan_gun: int = Field(..., description="Planlanan toplam çalışma günü sayısı")
+    genel_strateji: str = Field(..., description="Tüm sınav dönemine yönelik 1-2 cümlelik genel strateji özeti")
+    gunluk_plan: list[HamGunlukPlan]
+
+
+# --- DOĞRULANMIŞ ÇIKTI ŞEMALARI (15-90 dk kesin garantili) ---
+
+class CalismaBloku(BaseModel):
+    """Bir gün içindeki doğrulanmış tek bir Pomodoro / çalışma bloğu."""
+    ders: str = Field(..., description="Ders adı")
+    konu: str = Field(..., description="Çalışılacak spesifik konu veya alt başlık")
+    sure_dk: int = Field(..., ge=15, le=90, description="Blok süresi (15-90 dakika arası)")
+    odak: str = Field(..., description="Çalışma türü")
 
 
 class GunlukPlan(BaseModel):
@@ -187,8 +239,8 @@ class GunlukPlan(BaseModel):
 
 
 class CalismaPlaniResponse(BaseModel):
-    """Gemini'den dönmesini zorunlu kıldığımız ana JSON şeması."""
-    toplam_kalan_gun: int = Field(..., description="İlk günden son sınava kadar planlanan toplam gün sayısı")
+    """Doğrulama katmanından geçmiş kesin çalışma planı."""
+    toplam_kalan_gun: int = Field(..., description="Planlanan toplam çalışma günü sayısı")
     genel_strateji: str = Field(..., description="Tüm sınav dönemine yönelik 1-2 cümlelik genel strateji özeti")
     gunluk_plan: list[GunlukPlan]
 

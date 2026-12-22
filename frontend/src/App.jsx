@@ -25,6 +25,7 @@ import {
   Sun,
   Timer,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react'
 import { supabase } from './supabaseClient'
@@ -39,6 +40,7 @@ import {
   baslangicPaletiAl,
   baslangicTemasiAl,
   dersRenkHaritasiOlustur,
+  okunakliDersMetinRengi,
   temayiUygula,
   turkceAnahtar,
 } from './theme'
@@ -59,7 +61,7 @@ import {
 const API_BASE =
   import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
 
-const POMO_KAYIT_ANAHTARI = 'sinav_pomo_sayilari_v1'
+const MAKS_DERS_SAYISI = 12
 
 const URETIM_ADIMLARI = [
   'Sınav tarihlerini ve kalan günleri sıralıyorum',
@@ -77,6 +79,96 @@ const MENULER = [
   { id: 'ayarlar', etiket: 'Ayarlar', mobilEtiket: 'Ayarlar', Ikon: Settings },
 ]
 
+// Tek paylaşımlı AudioContext (bellek sızıntısını önler)
+let paylasilanAudioCtx = null
+
+function hafifZilCal() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    if (!paylasilanAudioCtx || paylasilanAudioCtx.state === 'closed') {
+      paylasilanAudioCtx = new AudioCtx()
+    }
+    if (paylasilanAudioCtx.state === 'suspended') {
+      paylasilanAudioCtx.resume().catch(() => {})
+    }
+    const now = paylasilanAudioCtx.currentTime
+    const osc = paylasilanAudioCtx.createOscillator()
+    const gain = paylasilanAudioCtx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(660, now)
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.18)
+    gain.gain.setValueAtTime(0.08, now)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55)
+    osc.connect(gain)
+    gain.connect(paylasilanAudioCtx.destination)
+    osc.start(now)
+    osc.stop(now + 0.55)
+  } catch {
+    // Ses izni yoksa sessiz devam et
+  }
+}
+
+function istekAnahtariUret() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+// Sunucuyla aynı Türkiye (Europe/Istanbul) takvim gününü kullanır
+function istanbulBugunIso() {
+  try {
+    const parcalar = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Istanbul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date())
+    const y = parcalar.find((p) => p.type === 'year')?.value
+    const m = parcalar.find((p) => p.type === 'month')?.value
+    const d = parcalar.find((p) => p.type === 'day')?.value
+    if (y && m && d) return `${y}-${m}-${d}`
+  } catch {
+    // Tarayıcı timeZone desteklemezse yerel tarihe düş
+  }
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`
+}
+
+function getFutureDate(daysAhead) {
+  const [y, m, day] = istanbulBugunIso().split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, day + daysAhead))
+  return dt.toISOString().slice(0, 10)
+}
+
+function gunFarkiHesapla(hedefIso, bugunIso) {
+  const h = new Date(`${hedefIso}T00:00:00Z`)
+  const b = new Date(`${bugunIso}T00:00:00Z`)
+  return Math.round((h - b) / 86400000)
+}
+
+function varsayilanYeniDersler() {
+  return [
+    {
+      id: 1,
+      ad: 'Algoritmalar',
+      sinav_tarihi: getFutureDate(6),
+      zorluk: 4,
+      konular: 'Graf Teorisi, Dinamik Programlama',
+    },
+    {
+      id: 2,
+      ad: 'Veritabanı Sistemleri',
+      sinav_tarihi: getFutureDate(9),
+      zorluk: 3,
+      konular: 'Normalizasyon, SQL Sorguları, İndeksleme',
+    },
+  ]
+}
+
 async function guvenliJsonOku(response) {
   const metin = await response.text()
   if (!metin) return {}
@@ -89,24 +181,37 @@ async function guvenliJsonOku(response) {
   }
 }
 
-function getFutureDate(daysAhead) {
-  const d = new Date()
-  d.setDate(d.getDate() + daysAhead)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+function gecerliPlanYanitiMi(veri) {
+  return Boolean(
+    veri &&
+      typeof veri === 'object' &&
+      typeof veri.id === 'string' &&
+      Array.isArray(veri.gunluk_plan) &&
+      veri.gunluk_plan.every((g) => g && Array.isArray(g.calisma_bloklari))
+  )
 }
 
-function gunFarkiHesapla(hedefIso, bugunIso) {
-  const h = new Date(`${hedefIso}T00:00:00`)
-  const b = new Date(`${bugunIso}T00:00:00`)
-  return Math.round((h - b) / 86400000)
+function hataMesajiniTurkcelestir(err, yedekMesaj = 'İşlem sırasında bir hata oluştu.') {
+  const ham = String(err?.message || '').trim()
+  if (!ham) return yedekMesaj
+  const kucuk = ham.toLowerCase()
+  if (
+    kucuk.includes('failed to fetch') ||
+    kucuk.includes('networkerror') ||
+    kucuk.includes('load failed') ||
+    kucuk.includes('fetch')
+  ) {
+    return 'İnternet bağlantısı koptu veya sunucuya ulaşılamadı. Lütfen bağlantını kontrol edip tekrar dene.'
+  }
+  return ham
 }
 
 function dersListesiniDogrula(gecerliDersler, bugunIso) {
   if (gecerliDersler.length === 0) {
     return 'Lütfen en az bir ders adı ve sınav tarihi gir.'
+  }
+  if (gecerliDersler.length > MAKS_DERS_SAYISI) {
+    return `Tek bir planda en fazla ${MAKS_DERS_SAYISI} ders ekleyebilirsin.`
   }
 
   const maksIso = getFutureDate(365)
@@ -140,7 +245,7 @@ function planDegisiklikKontrolu({ plan, aktifDersler, gunlukSaat, tamamlananSayi
 
   if (Number(plan?.gunluk_saat) !== Number(gunlukSaat)) return true
 
-  const kayitliDersler = plan?.dersler || []
+  const kayitliDersler = (plan?.dersler || []).filter((d) => (d.sinav_tarihi || '') >= bugunIso)
   if (kayitliDersler.length !== aktifDersler.length) return true
 
   for (let i = 0; i < aktifDersler.length; i += 1) {
@@ -157,6 +262,37 @@ function planDegisiklikKontrolu({ plan, aktifDersler, gunlukSaat, tamamlananSayi
   }
 
   return false
+}
+
+function birlesikTakvimGunleriUret(plan) {
+  if (!plan?.gunluk_plan) return []
+  const harita = new Map()
+  plan.gunluk_plan.forEach((g) => {
+    harita.set(g.tarih, g)
+  })
+
+  // Çalışma bloğu olmasa bile sınav günlerinin takvimde görünmesini sağla
+  const ilkTarih = plan.gunluk_plan[0]?.tarih || ''
+  const sonTarih = plan.gunluk_plan[plan.gunluk_plan.length - 1]?.tarih || ''
+  ;(plan.dersler || []).forEach((d) => {
+    if (!d?.sinav_tarihi || harita.has(d.sinav_tarihi)) return
+    if (ilkTarih && d.sinav_tarihi < ilkTarih) return
+    if (sonTarih && gunFarkiHesapla(d.sinav_tarihi, sonTarih) > 7) return
+    harita.set(d.sinav_tarihi, {
+      tarih: d.sinav_tarihi,
+      calisma_bloklari: [],
+      gunun_ipucu: '',
+    })
+  })
+
+  return Array.from(harita.values()).sort((a, b) => a.tarih.localeCompare(b.tarih))
+}
+
+function bugunHaftaIndeksiBul(plan, bugunIso) {
+  const gunler = birlesikTakvimGunleriUret(plan)
+  if (gunler.length <= 7) return 0
+  const idx = gunler.findIndex((g) => g.tarih >= bugunIso)
+  return idx >= 0 ? Math.floor(idx / 7) : 0
 }
 
 function formatTurkishDate(isoDate) {
@@ -205,30 +341,14 @@ function dakikaFormatla(toplamDk) {
   return `${dk} dk`
 }
 
-function hafifZilCal() {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(660, ctx.currentTime)
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18)
-    gain.gain.setValueAtTime(0.08, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55)
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 0.55)
-  } catch {
-    // Ses izni yoksa sessiz devam et
-  }
+function pomoKayitAnahtari(userId) {
+  return `sinav_pomo_sayilari_v2_${userId || 'anonim'}`
 }
 
-function kayitliPomoSayilariniOku() {
+function kayitliPomoSayilariniOku(userId) {
+  if (!userId) return {}
   try {
-    const ham = localStorage.getItem(POMO_KAYIT_ANAHTARI)
+    const ham = localStorage.getItem(pomoKayitAnahtari(userId))
     return ham ? JSON.parse(ham) : {}
   } catch {
     return {}
@@ -253,31 +373,22 @@ export default function App() {
   const [oturumKontrolEdiliyor, setOturumKontrolEdiliyor] = useState(true)
   const [kredi, setKredi] = useState(null)
 
-  // Form durumları
+  // YENİ PLAN sekmesine özel bağımsız form durumları (aktif planı etkilemez!)
   const [planBasligi, setPlanBasligi] = useState('')
-  const [dersler, setDersler] = useState([
-    {
-      id: 1,
-      ad: 'Algoritmalar',
-      sinav_tarihi: getFutureDate(6),
-      zorluk: 4,
-      konular: 'Graf Teorisi, Dinamik Programlama',
-    },
-    {
-      id: 2,
-      ad: 'Veritabanı Sistemleri',
-      sinav_tarihi: getFutureDate(9),
-      zorluk: 3,
-      konular: 'Normalizasyon, SQL Sorguları, İndeksleme',
-    },
-  ])
+  const [dersler, setDersler] = useState(varsayilanYeniDersler)
   const [acikKonuIdleri, setAcikKonuIdleri] = useState(() => new Set([1, 2]))
   const [gunlukSaat, setGunlukSaat] = useState(4)
+
+  // AKTİF PLAN yeniden dengeleme ayarları (Yeni Plan formundan tamamen ayrıdır)
+  const [dengeDersler, setDengeDersler] = useState([])
+  const [dengeGunlukSaat, setDengeGunlukSaat] = useState(4)
 
   // Aktif plan ve geçmiş planlar
   const [plan, setPlan] = useState(null)
   const [gecmisPlanlar, setGecmisPlanlar] = useState([])
   const [planAciliyor, setPlanAciliyor] = useState(false)
+  const [veriYuklemeHatasi, setVeriYuklemeHatasi] = useState('')
+  const [silOnayPlanId, setSilOnayPlanId] = useState(null)
 
   // Yükleme, bildirim ve hata durumları
   const [yukleniyor, setYukleniyor] = useState(false)
@@ -287,28 +398,47 @@ export default function App() {
   const [krediBilgiAcik, setKrediBilgiAcik] = useState(false)
   const [hata, setHata] = useState('')
   const [dengelemeUyarisi, setDengelemeUyarisi] = useState('')
+  const [dengeYarindanOnerisi, setDengeYarindanOnerisi] = useState(false)
   const [bildirim, setBildirim] = useState('')
   const [sunucuDurumu, setSunucuDurumu] = useState({
     kontrolEdildi: false,
     bagli: true,
-    apiKeyHazir: true,
-    supabaseSecretHazir: true,
-    model: '',
+    hazir: true,
   })
 
   // Takvime bağlı Pomodoro durumu ve ayarları
   const [pomoAyarlari, setPomoAyarlari] = useState(pomoAyarlariniOku)
   const [aktifGorevId, setAktifGorevId] = useState(null)
   const [pomoAsama, setPomoAsama] = useState('odak') // 'odak' | 'kisa' | 'uzun'
-  const [pomoKalanSn, setPomoKalanSn] = useState(() =>
-    asamaSuresiSn('odak', pomoAyarlariniOku())
-  )
   const [pomoCalisiyor, setPomoCalisiyor] = useState(false)
+  const [pomoCalisanSn, setPomoCalisanSn] = useState(0)
+  const [pomoDuraklatildiSn, setPomoDuraklatildiSn] = useState(null)
+  const [pomoKosumNo, setPomoKosumNo] = useState(0)
   const [pomoOdakSayaci, setPomoOdakSayaci] = useState(0)
-  const [pomoSayilari, setPomoSayilari] = useState(kayitliPomoSayilariniOku)
+  const [toplamOdakDk, setToplamOdakDk] = useState(0)
+  const [pomoSayilari, setPomoSayilari] = useState({})
 
   const bildirimZamanlayiciRef = useRef(null)
   const paletMenuRef = useRef(null)
+  const olusturIstekAnahtariRef = useRef(null)
+  const dengeleIstekAnahtariRef = useRef(null)
+
+  const bugunIso = istanbulBugunIso()
+  const aktifUserId = session?.user?.id || null
+
+  const icsModalKapat = useCallback(() => {
+    setIcsModalAcik(false)
+  }, [])
+
+  const kisaBildirimGoster = useCallback((mesaj) => {
+    setBildirim(mesaj)
+    if (bildirimZamanlayiciRef.current) {
+      clearTimeout(bildirimZamanlayiciRef.current)
+    }
+    bildirimZamanlayiciRef.current = setTimeout(() => {
+      setBildirim('')
+    }, 3200)
+  }, [])
 
   // Palet menüsü açıkken dışarı tıklanınca veya Escape'e basılınca kapat
   useEffect(() => {
@@ -329,16 +459,6 @@ export default function App() {
     }
   }, [paletMenuAcik])
 
-  const kisaBildirimGoster = useCallback((mesaj) => {
-    setBildirim(mesaj)
-    if (bildirimZamanlayiciRef.current) {
-      clearTimeout(bildirimZamanlayiciRef.current)
-    }
-    bildirimZamanlayiciRef.current = setTimeout(() => {
-      setBildirim('')
-    }, 3200)
-  }, [])
-
   // Tema ve renk paletini DOM'a uygula
   useEffect(() => {
     temayiUygula(tema, paletId)
@@ -349,14 +469,15 @@ export default function App() {
     pomoAyarlariniKaydet(pomoAyarlari)
   }, [pomoAyarlari])
 
-  // Pomodoro sayılarını tarayıcıda sakla
+  // Pomodoro sayılarını kullanıcıya özel anahtarla tarayıcıda sakla
   useEffect(() => {
+    if (!aktifUserId) return
     try {
-      localStorage.setItem(POMO_KAYIT_ANAHTARI, JSON.stringify(pomoSayilari))
+      localStorage.setItem(pomoKayitAnahtari(aktifUserId), JSON.stringify(pomoSayilari))
     } catch {
       // yoksay
     }
-  }, [pomoSayilari])
+  }, [aktifUserId, pomoSayilari])
 
   // Plan üretilirken adım animasyonu ilerlet
   useEffect(() => {
@@ -369,10 +490,30 @@ export default function App() {
     return () => clearInterval(timer)
   }, [yukleniyor, dengeleniyor])
 
-  // Supabase oturum durumunu dinle
+  const dengeFormunuPlanaSenkronla = useCallback((detay) => {
+    if (detay?.dersler?.length > 0) {
+      setDengeDersler(
+        detay.dersler.map((d, i) => ({
+          id: Date.now() + i,
+          ad: d.ad || '',
+          sinav_tarihi: d.sinav_tarihi || getFutureDate(7),
+          zorluk: Number(d.zorluk) || 3,
+          konular: d.konular || '',
+        }))
+      )
+    }
+    if (detay?.gunluk_saat) {
+      setDengeGunlukSaat(Number(detay.gunluk_saat))
+    }
+  }, [])
+
+  // Supabase oturum durumunu dinle; çıkışta tüm kullanıcı durumunu sıfırla
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session)
+      if (data.session?.user?.id) {
+        setPomoSayilari(kayitliPomoSayilariniOku(data.session.user.id))
+      }
       setOturumKontrolEdiliyor(false)
     })
 
@@ -380,100 +521,115 @@ export default function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession)
-      if (!nextSession) {
+      if (nextSession?.user?.id) {
+        setPomoSayilari(kayitliPomoSayilariniOku(nextSession.user.id))
+      } else {
+        // Çıkış yapıldığında hiçbir kişisel veri yeni kullanıcıya sızmamalı
         setKredi(null)
         setPlan(null)
         setGecmisPlanlar([])
+        setPlanBasligi('')
+        setDersler(varsayilanYeniDersler())
+        setAcikKonuIdleri(new Set([1, 2]))
+        setGunlukSaat(4)
+        setDengeDersler([])
+        setDengeGunlukSaat(4)
+        setAktifGorevId(null)
         setPomoCalisiyor(false)
+        setPomoDuraklatildiSn(null)
+        setPomoAsama('odak')
+        setPomoOdakSayaci(0)
+        setToplamOdakDk(0)
+        setPomoSayilari({})
+        setSilOnayPlanId(null)
+        setHata('')
+        setDengelemeUyarisi('')
+        setDengeYarindanOnerisi(false)
+        setVeriYuklemeHatasi('')
+        setAktifSekme('bugun')
+        olusturIstekAnahtariRef.current = null
+        dengeleIstekAnahtariRef.current = null
       }
     })
 
     return () => subscription.unsubscribe()
   }, [])
 
-  const formuPlanaSenkronla = useCallback((detay) => {
-    if (detay?.dersler?.length > 0) {
-      const yeniDersler = detay.dersler.map((d, i) => ({
-        id: Date.now() + i,
-        ad: d.ad || '',
-        sinav_tarihi: d.sinav_tarihi || getFutureDate(7),
-        zorluk: Number(d.zorluk) || 3,
-        konular: d.konular || '',
-      }))
-      setDersler(yeniDersler)
-      setAcikKonuIdleri(
-        new Set(yeniDersler.filter((d) => d.konular.trim()).map((d) => d.id))
-      )
-    }
-    if (detay?.gunluk_saat) {
-      setGunlukSaat(detay.gunluk_saat)
-    }
-  }, [])
-
   // Giriş yapan kullanıcının kredisini ve geçmiş planlarını veritabanından yükle
-  useEffect(() => {
-    const userId = session?.user?.id
-    if (!userId) return
-
-    let iptal = false
-
-    async function kullaniciVerileriniYukle() {
+  const kullaniciVerileriniYukle = useCallback(
+    async (userId, sekmeAyarla = false) => {
+      if (!userId) return
       try {
-        const [{ data: profil }, liste] = await Promise.all([
+        const [{ data: profil, error: profilHata }, liste] = await Promise.all([
           supabase.from('profiller').select('kredi').eq('id', userId).single(),
           planlariListele(userId),
         ])
 
-        if (iptal) return
+        if (profilHata) throw profilHata
+        setVeriYuklemeHatasi('')
         if (profil) setKredi(profil.kredi)
         setGecmisPlanlar(liste)
 
         if (liste.length > 0) {
           const sonPlan = await planDetayGetir(liste[0].id)
-          if (!iptal) {
+          if (gecerliPlanYanitiMi(sonPlan)) {
             setPlan(sonPlan)
-            formuPlanaSenkronla(sonPlan)
-            setAktifSekme('bugun')
+            dengeFormunuPlanaSenkronla(sonPlan)
+            setHaftaSayfasi(bugunHaftaIndeksiBul(sonPlan, istanbulBugunIso()))
           }
-        } else {
+          if (sekmeAyarla) setAktifSekme('bugun')
+        } else if (sekmeAyarla) {
           setAktifSekme('yeni')
         }
       } catch (err) {
         console.error('Kullanıcı verileri yüklenemedi:', err)
+        setVeriYuklemeHatasi(
+          hataMesajiniTurkcelestir(
+            err,
+            'Kayıtlı planların yüklenirken bir bağlantı sorunu oluştu.'
+          )
+        )
       }
-    }
+    },
+    [dengeFormunuPlanaSenkronla]
+  )
 
-    kullaniciVerileriniYukle()
+  useEffect(() => {
+    if (!aktifUserId) return undefined
+    let iptal = false
+    Promise.resolve().then(() => {
+      if (!iptal) {
+        kullaniciVerileriniYukle(aktifUserId, true)
+      }
+    })
     return () => {
       iptal = true
     }
-  }, [session?.user?.id, formuPlanaSenkronla])
+  }, [aktifUserId, kullaniciVerileriniYukle])
 
   // Backend sağlık durumunu kontrol et
   useEffect(() => {
     fetch(`${API_BASE}/api/health`)
       .then((res) => res.json())
       .then((data) => {
+        const hazir =
+          data.hazir !== undefined
+            ? Boolean(data.hazir)
+            : Boolean(data.api_key_hazir && data.supabase_secret_hazir)
         setSunucuDurumu({
           kontrolEdildi: true,
           bagli: true,
-          apiKeyHazir: Boolean(data.api_key_hazir),
-          supabaseSecretHazir: Boolean(data.supabase_secret_hazir),
-          model: data.model || '',
+          hazir,
         })
       })
       .catch(() => {
         setSunucuDurumu({
           kontrolEdildi: true,
           bagli: false,
-          apiKeyHazir: false,
-          supabaseSecretHazir: false,
-          model: '',
+          hazir: false,
         })
       })
   }, [])
-
-  const bugunIso = getFutureDate(0)
 
   // Plandaki tüm görevleri düz liste olarak çıkar (Pomodoro eşleştirmesi için)
   const tumGorevler = useMemo(() => {
@@ -487,18 +643,32 @@ export default function App() {
     return liste
   }, [plan])
 
-  // Aktif Pomodoro görevini belirle (seçili görev bittiyse sıradaki tamamlanmamış göreve geç)
+  // Aktif Pomodoro görevini belirle
   const aktifGorev = useMemo(() => {
     if (tumGorevler.length === 0) return null
     const secili = tumGorevler.find((g) => g.id === aktifGorevId && !g.tamamlandi)
     if (secili) return secili
 
-    // Önce bugünün tamamlanmamış ilk bloğuna, yoksa plandaki ilk tamamlanmamış bloğa odaklan
     const bugununIlki = tumGorevler.find((g) => g.tarih === bugunIso && !g.tamamlandi)
     if (bugununIlki) return bugununIlki
 
     return tumGorevler.find((g) => !g.tamamlandi) || null
   }, [tumGorevler, aktifGorevId, bugunIso])
+
+  const aktifGorevTamamlananSeans = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
+  const pomoToplamSn = asamaSuresiSn(
+    pomoAsama,
+    pomoAyarlari,
+    aktifGorev,
+    aktifGorevTamamlananSeans
+  )
+
+  // Sayaç çalışmıyorken ve duraklatılmamışken doğrudan aktif görevin tam süresini göster (15 dk blok -> 15:00)
+  const gosterilenKalanSn = pomoCalisiyor
+    ? pomoCalisanSn
+    : pomoDuraklatildiSn !== null
+      ? pomoDuraklatildiSn
+      : pomoToplamSn
 
   // Ders -> Aurora v2 renk değişkeni eşleştirmesi
   const dersRengiAl = useMemo(
@@ -507,40 +677,50 @@ export default function App() {
   )
 
   // Tik atıldığında anında arayüzü güncelle ve Supabase'e kaydet
-  const blokToggle = useCallback(async (gorevId, mevcutDurum) => {
-    setDengelemeUyarisi('')
-    const yeniDurum = !mevcutDurum
+  const blokToggle = useCallback(
+    async (gorevId, mevcutDurum) => {
+      setDengelemeUyarisi('')
+      setDengeYarindanOnerisi(false)
+      setHata('')
+      const yeniDurum = !mevcutDurum
 
-    const durumUygula = (hedefDurum) => {
-      setPlan((prev) => {
-        if (!prev) return prev
-        return {
-          ...prev,
-          gunluk_plan: prev.gunluk_plan.map((gun) => ({
-            ...gun,
-            calisma_bloklari: gun.calisma_bloklari.map((b) =>
-              b.id === gorevId ? { ...b, tamamlandi: hedefDurum } : b
-            ),
-          })),
-        }
-      })
-    }
+      const durumUygula = (hedefDurum) => {
+        setPlan((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            gunluk_plan: prev.gunluk_plan.map((gun) => ({
+              ...gun,
+              calisma_bloklari: gun.calisma_bloklari.map((b) =>
+                b.id === gorevId ? { ...b, tamamlandi: hedefDurum } : b
+              ),
+            })),
+          }
+        })
+      }
 
-    durumUygula(yeniDurum)
+      durumUygula(yeniDurum)
 
-    if (yeniDurum && gorevId === aktifGorevId) {
-      setPomoCalisiyor(false)
-      setPomoAsama('odak')
-      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
-    }
+      // O an çalışmakta/seçili olan bloğa tik atılırsa sayacı kesin olarak durdur (sıradaki bloğa süre aktarma!)
+      if (yeniDurum && (gorevId === aktifGorevId || gorevId === aktifGorev?.id)) {
+        setPomoCalisiyor(false)
+        setPomoDuraklatildiSn(null)
+        setPomoAsama('odak')
+        setAktifGorevId(null)
+      }
 
-    try {
-      await gorevDurumGuncelle(gorevId, yeniDurum)
-    } catch (err) {
-      durumUygula(mevcutDurum)
-      setHata('Görev durumu kaydedilemedi: ' + err.message)
-    }
-  }, [aktifGorevId, pomoAyarlari])
+      try {
+        await gorevDurumGuncelle(gorevId, yeniDurum)
+      } catch (err) {
+        durumUygula(mevcutDurum)
+        setHata(
+          'Görev durumu kaydedilemedi: ' +
+            hataMesajiniTurkcelestir(err, 'Veritabanı bağlantısı başarısız.')
+        )
+      }
+    },
+    [aktifGorevId, aktifGorev?.id]
+  )
 
   // Pomodoro zamanlayıcı ve aşama tamamlama döngüsü
   const pomoDurumRef = useRef({})
@@ -549,6 +729,7 @@ export default function App() {
       pomoAsama,
       pomoAyarlari,
       aktifGorev,
+      pomoToplamSn,
       pomoSayilari,
       pomoOdakSayaci,
       blokToggle,
@@ -561,6 +742,7 @@ export default function App() {
       pomoAsama: asama,
       pomoAyarlari: ayarlar,
       aktifGorev: gorev,
+      pomoToplamSn: bitenSeansSn,
       pomoSayilari: sayilar,
       pomoOdakSayaci: odakSayaci,
       blokToggle: toggleFn,
@@ -571,10 +753,15 @@ export default function App() {
       hafifZilCal()
     }
 
+    setPomoDuraklatildiSn(null)
+
     if (asama === 'odak') {
       const yeniOdakSayaci = odakSayaci + 1
       const uzunMolaZamani = yeniOdakSayaci % ayarlar.uzunMolaAraligi === 0
+      const kazanilanDk = Math.max(1, Math.round((bitenSeansSn || ayarlar.odakDk * 60) / 60))
+
       setPomoOdakSayaci(yeniOdakSayaci)
+      setToplamOdakDk((prev) => prev + kazanilanDk)
 
       if (gorev) {
         const toplamPomo = pomodoroToplamHesapla(gorev.sure_dk, ayarlar.odakDk)
@@ -596,23 +783,27 @@ export default function App() {
       }
 
       const sonrakiAsama = uzunMolaZamani ? 'uzun' : 'kisa'
+      const molaSn = asamaSuresiSn(sonrakiAsama, ayarlar)
       setPomoAsama(sonrakiAsama)
-      setPomoKalanSn(asamaSuresiSn(sonrakiAsama, ayarlar))
-      setPomoCalisiyor(Boolean(ayarlar.otomatikMola))
+      setPomoCalisanSn(molaSn)
+      if (ayarlar.otomatikMola) {
+        setPomoCalisiyor(true)
+        setPomoKosumNo((n) => n + 1)
+      } else {
+        setPomoCalisiyor(false)
+      }
     } else {
       setPomoCalisiyor(false)
       setPomoAsama('odak')
-      const tamamlanan = gorev && !gorev.tamamlandi ? sayilar[gorev.id] || 0 : 0
-      setPomoKalanSn(asamaSuresiSn('odak', ayarlar, gorev?.tamamlandi ? null : gorev, tamamlanan))
       bildirimFn('Mola bitti! Sıradaki odak seansına hazırsın.')
     }
   }, [])
 
-  // Date.now() tabanlı zamanlayıcı: telefon ekranı kilitlense veya sekme arka plana geçse bile sapma yapmaz
+  // Date.now() tabanlı zamanlayıcı: telefon ekranı kilitlense bile gerçek zamandan sapmaz
   useEffect(() => {
     if (!pomoCalisiyor) return
 
-    const bitisZamaniMs = Date.now() + pomoKalanSn * 1000
+    const bitisZamaniMs = Date.now() + pomoCalisanSn * 1000
     let bitti = false
 
     const guncelle = () => {
@@ -621,10 +812,10 @@ export default function App() {
       if (kalan <= 0) {
         bitti = true
         clearInterval(interval)
-        setPomoKalanSn(0)
+        setPomoCalisanSn(0)
         asamaTamamla()
       } else {
-        setPomoKalanSn(kalan)
+        setPomoCalisanSn(kalan)
       }
     }
 
@@ -639,24 +830,65 @@ export default function App() {
       document.removeEventListener('visibilitychange', gorunurlukDegisti)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pomoCalisiyor, pomoAsama, aktifGorev?.id, asamaTamamla])
+  }, [pomoCalisiyor, pomoKosumNo, asamaTamamla])
 
   // Sayaç çalışırken sekme başlığında süreyi göster
   useEffect(() => {
     if (pomoCalisiyor) {
       const etiket = aktifGorev ? aktifGorev.ders : 'Odak'
-      document.title = `${sureFormatla(pomoKalanSn)} · ${etiket} — Sınav Takvimi`
+      document.title = `${sureFormatla(gosterilenKalanSn)} · ${etiket} — Sınav Takvimi`
     } else {
       document.title = 'Sınav Takvimi Planlayıcı — AI Çalışma Asistanı'
     }
-  }, [pomoCalisiyor, pomoKalanSn, aktifGorev])
+  }, [pomoCalisiyor, gosterilenKalanSn, aktifGorev])
+
+  const pomoBaslatDuraklat = () => {
+    if (pomoCalisiyor) {
+      setPomoDuraklatildiSn(pomoCalisanSn)
+      setPomoCalisiyor(false)
+      return
+    }
+    // Başlatılırken aktif görevin kimliğini sabitle (sonradan tik atılırsa başka bloğa kaymasın)
+    if (aktifGorev && aktifGorev.id !== aktifGorevId) {
+      setAktifGorevId(aktifGorev.id)
+    }
+    const baslangicSn = pomoDuraklatildiSn !== null ? pomoDuraklatildiSn : pomoToplamSn
+    setPomoCalisanSn(baslangicSn)
+    setPomoDuraklatildiSn(null)
+    setPomoCalisiyor(true)
+    setPomoKosumNo((n) => n + 1)
+  }
+
+  const pomoSifirla = () => {
+    setPomoCalisiyor(false)
+    setPomoDuraklatildiSn(null)
+  }
+
+  const pomoAsamaSec = (yeniAsama) => {
+    setPomoCalisiyor(false)
+    setPomoDuraklatildiSn(null)
+    setPomoAsama(yeniAsama)
+  }
+
+  const pomoAsamaAtla = () => {
+    if (pomoAsama === 'odak') {
+      const uzunSira =
+        pomoOdakSayaci > 0 && (pomoOdakSayaci + 1) % pomoAyarlari.uzunMolaAraligi === 0
+      pomoAsamaSec(uzunSira ? 'uzun' : 'kisa')
+    } else {
+      pomoAsamaSec('odak')
+    }
+  }
 
   const goreveOdakla = (gorev) => {
+    const oncekiSeans = pomoSayilari[gorev.id] || 0
+    const hedefSn = asamaSuresiSn('odak', pomoAyarlari, gorev, oncekiSeans)
     setAktifGorevId(gorev.id)
     setPomoAsama('odak')
-    const oncekiSeans = pomoSayilari[gorev.id] || 0
-    setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari, gorev, oncekiSeans))
+    setPomoDuraklatildiSn(null)
+    setPomoCalisanSn(hedefSn)
     setPomoCalisiyor(true)
+    setPomoKosumNo((n) => n + 1)
     kisaBildirimGoster(`▶ "${gorev.konu}" için Pomodoro başlatıldı`)
   }
 
@@ -664,35 +896,25 @@ export default function App() {
     const guncel = { ...pomoAyarlari, [alan]: deger }
     setPomoAyarlari(guncel)
     if (!pomoCalisiyor) {
-      if (
-        (alan === 'odakDk' && pomoAsama === 'odak') ||
-        (alan === 'kisaMolaDk' && pomoAsama === 'kisa') ||
-        (alan === 'uzunMolaDk' && pomoAsama === 'uzun')
-      ) {
-        const onceki = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
-        setPomoKalanSn(asamaSuresiSn(pomoAsama, guncel, aktifGorev, onceki))
-      }
+      setPomoDuraklatildiSn(null)
     }
   }
 
   const pomoAyarlariniSifirla = () => {
-    const varsayilan = { ...VARSAYILAN_POMO_AYARLARI }
-    setPomoAyarlari(varsayilan)
+    setPomoAyarlari({ ...VARSAYILAN_POMO_AYARLARI })
     if (!pomoCalisiyor) {
-      const onceki = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
-      setPomoKalanSn(asamaSuresiSn(pomoAsama, varsayilan, aktifGorev, onceki))
+      setPomoDuraklatildiSn(null)
     }
     kisaBildirimGoster('Pomodoro ayarları varsayılana döndürüldü.')
   }
 
-  const pomoAsamaSec = (yeniAsama) => {
-    setPomoCalisiyor(false)
-    setPomoAsama(yeniAsama)
-    const onceki = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
-    setPomoKalanSn(asamaSuresiSn(yeniAsama, pomoAyarlari, aktifGorev, onceki))
-  }
-
+  // Yeni Plan form yardımcıları
   const dersEkle = () => {
+    if (dersler.length >= MAKS_DERS_SAYISI) {
+      setHata(`Tek bir planda en fazla ${MAKS_DERS_SAYISI} ders ekleyebilirsin.`)
+      return
+    }
+    olusturIstekAnahtariRef.current = null
     setDersler((prev) => [
       ...prev,
       {
@@ -707,12 +929,20 @@ export default function App() {
 
   const dersSil = (id) => {
     if (dersler.length <= 1) return
+    olusturIstekAnahtariRef.current = null
     setDersler((prev) => prev.filter((d) => d.id !== id))
   }
 
   const dersGuncelle = (id, alan, deger) => {
-    setDengelemeUyarisi('')
+    olusturIstekAnahtariRef.current = null
     setDersler((prev) => prev.map((d) => (d.id === id ? { ...d, [alan]: deger } : d)))
+  }
+
+  const dengeDersGuncelle = (id, alan, deger) => {
+    dengeleIstekAnahtariRef.current = null
+    setDengelemeUyarisi('')
+    setDengeYarindanOnerisi(false)
+    setDengeDersler((prev) => prev.map((d) => (d.id === id ? { ...d, [alan]: deger } : d)))
   }
 
   const altKonuAcKapat = (id) => {
@@ -724,12 +954,6 @@ export default function App() {
     })
   }
 
-  const gecmisListeyiYenile = async () => {
-    if (!session?.user?.id) return
-    const liste = await planlariListele(session.user.id)
-    setGecmisPlanlar(liste)
-  }
-
   const handlePlanSec = async (planId) => {
     if (plan?.id === planId) {
       setAktifSekme('bugun')
@@ -737,19 +961,24 @@ export default function App() {
     }
     setHata('')
     setDengelemeUyarisi('')
+    setDengeYarindanOnerisi(false)
     setPlanAciliyor(true)
     try {
       const detay = await planDetayGetir(planId)
+      if (!gecerliPlanYanitiMi(detay)) {
+        throw new Error('Plan verisi okunamadı.')
+      }
       setPlan(detay)
-      formuPlanaSenkronla(detay)
+      dengeFormunuPlanaSenkronla(detay)
       setSeciliGunTarihi('')
-      setHaftaSayfasi(0)
+      setHaftaSayfasi(bugunHaftaIndeksiBul(detay, bugunIso))
+      setAktifGorevId(null)
       setPomoCalisiyor(false)
+      setPomoDuraklatildiSn(null)
       setPomoAsama('odak')
-      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
       setAktifSekme('bugun')
     } catch (err) {
-      setHata('Plan yüklenirken bir hata oluştu: ' + err.message)
+      setHata('Plan yüklenirken bir hata oluştu: ' + hataMesajiniTurkcelestir(err))
     } finally {
       setPlanAciliyor(false)
     }
@@ -757,6 +986,8 @@ export default function App() {
 
   const handlePlanSil = async (e, planId) => {
     e.stopPropagation()
+    setHata('')
+    setSilOnayPlanId(null)
     try {
       await planiSil(planId)
       const yeniListe = gecmisPlanlar.filter((p) => p.id !== planId)
@@ -764,17 +995,23 @@ export default function App() {
 
       if (plan?.id === planId) {
         setPomoCalisiyor(false)
+        setPomoDuraklatildiSn(null)
+        setAktifGorevId(null)
         if (yeniListe.length > 0) {
           const sonraki = await planDetayGetir(yeniListe[0].id)
-          setPlan(sonraki)
-          formuPlanaSenkronla(sonraki)
+          if (gecerliPlanYanitiMi(sonraki)) {
+            setPlan(sonraki)
+            dengeFormunuPlanaSenkronla(sonraki)
+            setHaftaSayfasi(bugunHaftaIndeksiBul(sonraki, bugunIso))
+          }
         } else {
           setPlan(null)
+          setDengeDersler([])
         }
       }
       kisaBildirimGoster('Plan silindi.')
     } catch (err) {
-      setHata('Plan silinemedi: ' + err.message)
+      setHata('Plan silinemedi: ' + hataMesajiniTurkcelestir(err))
     }
   }
 
@@ -797,6 +1034,11 @@ export default function App() {
       return
     }
 
+    if (!olusturIstekAnahtariRef.current) {
+      olusturIstekAnahtariRef.current = istekAnahtariUret()
+    }
+    const istekAnahtari = olusturIstekAnahtariRef.current
+
     setUretimAdimIndeksi(0)
     setYukleniyor(true)
     try {
@@ -812,6 +1054,7 @@ export default function App() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${guncelOturum.access_token}`,
+          'X-Idempotency-Key': istekAnahtari,
         },
         body: JSON.stringify({
           baslik: planBasligi.trim(),
@@ -822,21 +1065,28 @@ export default function App() {
 
       const data = await guvenliJsonOku(response)
       if (!response.ok) {
+        olusturIstekAnahtariRef.current = null
         throw new Error(data.detail || 'Plan oluşturulurken bir hata oluştu.')
       }
+      if (!gecerliPlanYanitiMi(data)) {
+        olusturIstekAnahtariRef.current = null
+        throw new Error('Sunucudan geçersiz plan verisi döndü. Lütfen tekrar dene.')
+      }
 
+      olusturIstekAnahtariRef.current = null
       if (typeof data.kalan_kredi === 'number') {
         setKredi(data.kalan_kredi)
       }
 
       setPlan(data)
-      formuPlanaSenkronla(data)
+      dengeFormunuPlanaSenkronla(data)
       setSeciliGunTarihi('')
-      setHaftaSayfasi(0)
+      setHaftaSayfasi(bugunHaftaIndeksiBul(data, bugunIso))
       setPlanBasligi('')
+      setAktifGorevId(null)
       setPomoCalisiyor(false)
+      setPomoDuraklatildiSn(null)
       setPomoAsama('odak')
-      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
       setGecmisPlanlar((prev) => [
         {
           id: data.id,
@@ -847,47 +1097,33 @@ export default function App() {
         },
         ...prev.filter((p) => p.id !== data.id),
       ])
-      gecmisListeyiYenile().catch(() => {})
       setAktifSekme('bugun')
       kisaBildirimGoster('Çalışma takvimin hazır!')
     } catch (err) {
-      setHata(err.message || 'Sunucuya bağlanılamadı.')
+      setHata(hataMesajiniTurkcelestir(err, 'Sunucuya bağlanılamadı.'))
+      // Ağ kopması yanıt yoldayken olduysa güncel plan/kredi durumunu yenile
+      if (aktifUserId) {
+        kullaniciVerileriniYukle(aktifUserId, false).catch(() => {})
+      }
     } finally {
       setYukleniyor(false)
     }
   }
 
-  const handleYenidenDengele = async () => {
+  const handleYenidenDengele = async ({ yarindanBasla = false } = {}) => {
     if (!plan) return
     setHata('')
     setDengelemeUyarisi('')
+    setDengeYarindanOnerisi(false)
 
-    const eksikKonular = []
-    let tamamlananSayisi = 0
-    plan.gunluk_plan.forEach((gun) => {
-      gun.calisma_bloklari.forEach((blok) => {
-        if (!blok.tamamlandi) {
-          eksikKonular.push(`${blok.ders}: ${blok.konu} (${blok.sure_dk} dk)`)
-        } else {
-          tamamlananSayisi += 1
-        }
-      })
-    })
-
-    if (eksikKonular.length === 0) {
-      setDengelemeUyarisi(
-        'Harika! Bu plandaki tüm çalışma bloklarını zaten tamamladın; yeniden dengelenecek eksik konu kalmadı.'
-      )
-      return
-    }
-
-    const gecerliDersler = dersler
-      .filter((d) => d.ad.trim() && d.sinav_tarihi)
+    const kaynakDersler = dengeDersler.length > 0 ? dengeDersler : plan.dersler || []
+    const gecerliDersler = kaynakDersler
+      .filter((d) => (d.ad || '').trim() && d.sinav_tarihi)
       .map(({ ad, sinav_tarihi, zorluk, konular }) => ({
         ad: ad.trim(),
         sinav_tarihi,
-        zorluk: Number(zorluk),
-        konular: konular.trim(),
+        zorluk: Number(zorluk) || 3,
+        konular: (konular || '').trim(),
       }))
 
     const aktifDersler = gecerliDersler.filter((d) => d.sinav_tarihi >= bugunIso)
@@ -904,18 +1140,63 @@ export default function App() {
       return
     }
 
-    const degisiklikVar = planDegisiklikKontrolu({
-      plan,
-      aktifDersler,
-      gunlukSaat,
-      tamamlananSayisi,
-      bugunIso,
+    const aktifDersKumesi = new Set(aktifDersler.map((d) => turkceAnahtar(d.ad)))
+    const eksikKonular = []
+    const tamamlananKonular = []
+    let tamamlananSayisi = 0
+    let bugunTamamlananDk = 0
+
+    plan.gunluk_plan.forEach((gun) => {
+      gun.calisma_bloklari.forEach((blok) => {
+        if (blok.tamamlandi) {
+          tamamlananSayisi += 1
+          if (gun.tarih === bugunIso) {
+            bugunTamamlananDk += Number(blok.sure_dk) || 0
+          }
+        }
+        if (!aktifDersKumesi.has(turkceAnahtar(blok.ders))) return
+        const satir = `${blok.ders}: ${blok.konu} (${blok.sure_dk} dk)`
+        if (blok.tamamlandi) {
+          tamamlananKonular.push(satir)
+        } else {
+          eksikKonular.push(satir)
+        }
+      })
     })
+
+    if (eksikKonular.length === 0) {
+      setDengelemeUyarisi(
+        'Harika! Aktif sınavlarına ait tüm çalışma bloklarını zaten tamamladın; yeniden dengelenecek eksik konu kalmadı.'
+      )
+      return
+    }
+
+    const degisiklikVar =
+      yarindanBasla ||
+      planDegisiklikKontrolu({
+        plan,
+        aktifDersler,
+        gunlukSaat: dengeGunlukSaat,
+        tamamlananSayisi,
+        bugunIso,
+      })
 
     if (!degisiklikVar) {
       setDengelemeUyarisi('Takvimde henüz hiçbir değişiklik yok.')
+      const enYakinSinav = aktifDersler.reduce(
+        (min, d) => (d.sinav_tarihi < min ? d.sinav_tarihi : min),
+        aktifDersler[0].sinav_tarihi
+      )
+      if (plan.gunluk_plan[0]?.tarih === bugunIso && enYakinSinav > bugunIso) {
+        setDengeYarindanOnerisi(true)
+      }
       return
     }
+
+    if (!dengeleIstekAnahtariRef.current) {
+      dengeleIstekAnahtariRef.current = istekAnahtariUret()
+    }
+    const istekAnahtari = dengeleIstekAnahtariRef.current
 
     setUretimAdimIndeksi(0)
     setDengeleniyor(true)
@@ -938,34 +1219,47 @@ export default function App() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${guncelOturum.access_token}`,
+          'X-Idempotency-Key': istekAnahtari,
         },
         body: JSON.stringify({
+          plan_id: plan.id,
           baslik: `${kokBaslik} (Dengelenmiş)`,
           dersler: aktifDersler,
-          gunluk_saat: Number(gunlukSaat),
-          tamamlanmayan_konular: eksikKonular.slice(0, 15),
-          not_aciklama:
-            'Bugün planlanan bazı blokları yetiştiremedim, kalan günlere dengeli şekilde yeniden dağıt.',
+          gunluk_saat: Number(dengeGunlukSaat),
+          tamamlanmayan_konular: eksikKonular.slice(0, 60),
+          tamamlanan_konular: tamamlananKonular.slice(0, 60),
+          bugun_tamamlanan_dk: bugunTamamlananDk,
+          baslangic_yarindan: Boolean(yarindanBasla),
+          not_aciklama: yarindanBasla
+            ? 'Bugün hiç çalışamadım; tüm kalan programı yarından başlayarak sınavlara kadar dengeli dağıt.'
+            : 'Planlanan bazı blokları yetiştiremedim, tamamlananları koruyarak kalanları dengeli şekilde yeniden dağıt.',
         }),
       })
 
       const data = await guvenliJsonOku(response)
       if (!response.ok) {
+        dengeleIstekAnahtariRef.current = null
         throw new Error(data.detail || 'Yeniden dengeleme başarısız oldu.')
       }
+      if (!gecerliPlanYanitiMi(data)) {
+        dengeleIstekAnahtariRef.current = null
+        throw new Error('Sunucudan geçersiz plan verisi döndü. Lütfen tekrar dene.')
+      }
 
+      dengeleIstekAnahtariRef.current = null
       if (typeof data.kalan_kredi === 'number') {
         setKredi(data.kalan_kredi)
       }
 
       setPlan(data)
-      formuPlanaSenkronla(data)
+      dengeFormunuPlanaSenkronla(data)
       setSeciliGunTarihi('')
-      setHaftaSayfasi(0)
+      setHaftaSayfasi(bugunHaftaIndeksiBul(data, bugunIso))
       setDuzenlemeAcik(false)
+      setAktifGorevId(null)
       setPomoCalisiyor(false)
+      setPomoDuraklatildiSn(null)
       setPomoAsama('odak')
-      setPomoKalanSn(asamaSuresiSn('odak', pomoAyarlari))
       setGecmisPlanlar((prev) => [
         {
           id: data.id,
@@ -976,10 +1270,12 @@ export default function App() {
         },
         ...prev.filter((p) => p.id !== data.id),
       ])
-      gecmisListeyiYenile().catch(() => {})
       kisaBildirimGoster('Takvim kalan günlere göre yeniden dengelendi!')
     } catch (err) {
-      setDengelemeUyarisi(err.message || 'Sunucuya bağlanılamadı.')
+      setDengelemeUyarisi(hataMesajiniTurkcelestir(err, 'Sunucuya bağlanılamadı.'))
+      if (aktifUserId) {
+        kullaniciVerileriniYukle(aktifUserId, false).catch(() => {})
+      }
     } finally {
       setDengeleniyor(false)
     }
@@ -1031,13 +1327,16 @@ export default function App() {
     ? seciliGun.calisma_bloklari.filter((b) => b.tamamlandi).length
     : 0
 
-  // Sütun görünümü için 7'şer günlük sayfalar
-  const toplamHaftaSayfasi = plan?.gunluk_plan?.length
-    ? Math.ceil(plan.gunluk_plan.length / 7)
+  // Takvim sütun görünümü: çalışma bloğu olmayan sınav günlerini de içerir
+  const birlesikTakvimGunleri = useMemo(() => birlesikTakvimGunleriUret(plan), [plan])
+  const toplamHaftaSayfasi = birlesikTakvimGunleri.length
+    ? Math.ceil(birlesikTakvimGunleri.length / 7)
     : 1
-  const gorunenHaftaGunleri = plan?.gunluk_plan
-    ? plan.gunluk_plan.slice(haftaSayfasi * 7, haftaSayfasi * 7 + 7)
-    : []
+  const guvenliHaftaSayfasi = Math.min(haftaSayfasi, Math.max(0, toplamHaftaSayfasi - 1))
+  const gorunenHaftaGunleri = birlesikTakvimGunleri.slice(
+    guvenliHaftaSayfasi * 7,
+    guvenliHaftaSayfasi * 7 + 7
+  )
 
   const temaDegistir = () => setTema((t) => (t === 'dark' ? 'light' : 'dark'))
 
@@ -1046,6 +1345,7 @@ export default function App() {
     const bitti = Boolean(blok.tamamlandi)
     const aktifMi = aktifGorev?.id === blok.id && !bitti
     const renk = dersRengiAl(blok.ders)
+    const metinRengi = okunakliDersMetinRengi(renk)
     const toplamPomo = pomodoroToplamHesapla(blok.sure_dk, pomoAyarlari.odakDk)
     const tamamlananPomo = pomoSayilari[blok.id] || 0
 
@@ -1096,7 +1396,7 @@ export default function App() {
             className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs"
             style={{ color: 'var(--muted)' }}
           >
-            <span className="font-semibold" style={{ color: renk }}>
+            <span className="font-semibold" style={{ color: metinRengi }}>
               {blok.ders}
             </span>
             <span>·</span>
@@ -1160,6 +1460,27 @@ export default function App() {
     )
   }
 
+  const dengelemeUyariKutusu = dengelemeUyarisi && (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs font-medium"
+      style={{ color: 'var(--alert-amber-text)' }}
+    >
+      <span>{dengelemeUyarisi}</span>
+      {dengeYarindanOnerisi && (
+        <button
+          type="button"
+          onClick={() => handleYenidenDengele({ yarindanBasla: true })}
+          disabled={dengeleniyor || kredi === 0}
+          className="cursor-pointer rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-bold transition hover:opacity-90"
+          style={{ color: 'var(--alert-amber-text)' }}
+        >
+          Bugün hiç çalışamadım — Yarına Kaydır
+        </button>
+      )}
+    </div>
+  )
+
   if (oturumKontrolEdiliyor) {
     return (
       <div className="relative flex min-h-screen items-center justify-center">
@@ -1192,15 +1513,10 @@ export default function App() {
 
   const ilkSinav = yaklasanSinavlar[0] || null
   const digerSinavlar = yaklasanSinavlar.slice(1)
-  const aktifGorevTamamlananSeans = aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
-  const pomoToplamSn = asamaSuresiSn(
-    pomoAsama,
-    pomoAyarlari,
-    aktifGorev,
-    aktifGorevTamamlananSeans
-  )
   const pomoYuzde =
-    pomoToplamSn > 0 ? Math.round((1 - pomoKalanSn / pomoToplamSn) * 100) : 0
+    pomoToplamSn > 0
+      ? Math.max(0, Math.min(100, Math.round((1 - gosterilenKalanSn / pomoToplamSn) * 100)))
+      : 0
   const bekleyenGorevler = tumGorevler.filter((g) => !g.tamamlandi)
 
   return (
@@ -1214,9 +1530,9 @@ export default function App() {
 
       <div className="relative z-10 mx-auto max-w-6xl px-3 pt-3 sm:px-5 sm:pt-4">
         {/* AURORA v2 YÜZEN ÜST MENÜ */}
-        <header className="au-card relative z-30 mb-3.5 flex items-center justify-between gap-2 px-3 py-2.5 sm:mb-4 sm:gap-3 sm:px-4">
+        <header className="au-card relative z-30 mb-3.5 flex items-center justify-between gap-2 px-3 py-2.5 sm:mb-4 sm:px-4">
           {/* Logo */}
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <span
               className="inline-block h-7 w-7 shrink-0 rounded-lg"
               style={{
@@ -1225,7 +1541,7 @@ export default function App() {
               }}
             />
             <span
-              className="truncate text-sm font-bold tracking-tight sm:text-base"
+              className="whitespace-nowrap text-sm font-bold tracking-tight sm:text-base"
               style={{ color: 'var(--text)' }}
             >
               Sınav Takvimi
@@ -1247,15 +1563,15 @@ export default function App() {
                   className="au-blink inline-block h-1.5 w-1.5 rounded-full"
                   style={{ backgroundColor: 'var(--c1)' }}
                 />
-                {sureFormatla(pomoKalanSn)}
+                {sureFormatla(gosterilenKalanSn)}
               </button>
             )}
           </div>
 
-          {/* Orta Hap Sekmeler (Yalnızca Tablet ve Masaüstünde; Mobilde Alt Dock Kullanılır) */}
+          {/* Orta Hap Sekmeler (Masaüstü; ~1210px genişlikte sıkışmaması için whitespace-nowrap) */}
           <nav
             aria-label="Ana menü"
-            className="hidden items-center gap-1 rounded-xl p-1 md:flex"
+            className="hidden items-center gap-0.5 rounded-xl p-1 md:flex lg:gap-1"
             style={{ backgroundColor: 'var(--surface-subtle)' }}
           >
             {MENULER.map(({ id, etiket, Ikon }) => {
@@ -1267,9 +1583,10 @@ export default function App() {
                   onClick={() => {
                     setHata('')
                     setDengelemeUyarisi('')
+                    setDengeYarindanOnerisi(false)
                     setAktifSekme(id)
                   }}
-                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-semibold transition lg:px-3.5"
+                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap transition lg:px-3 lg:text-[13px]"
                   style={
                     aktif
                       ? {
@@ -1291,7 +1608,7 @@ export default function App() {
                   <span>{etiket}</span>
                   {id === 'gecmis' && gecmisPlanlar.length > 0 && (
                     <span
-                      className="hidden rounded-full px-1.5 py-0.2 text-[10px] font-bold lg:inline-block"
+                      className="hidden rounded-full px-1.5 py-0.2 text-[10px] font-bold xl:inline-block"
                       style={{
                         backgroundColor: 'color-mix(in srgb, var(--text) 9%, transparent)',
                         color: 'var(--muted)',
@@ -1305,28 +1622,34 @@ export default function App() {
             })}
           </nav>
 
-          {/* Sağ Araçlar: Kredi + Palet + Tema + (Masaüstünde Çıkış; Mobilde Ayarlar'da) */}
+          {/* Sağ Araçlar */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {sunucuDurumu.kontrolEdildi &&
-              (!sunucuDurumu.bagli ||
-                !sunucuDurumu.apiKeyHazir ||
-                !sunucuDurumu.supabaseSecretHazir) && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-500">
-                  <span className="h-2 w-2 rounded-full bg-rose-500" />
-                  <span className="hidden sm:inline">
-                    {!sunucuDurumu.bagli ? 'Sunucu Kapalı' : 'Yapılandırma Eksik'}
-                  </span>
+            {sunucuDurumu.kontrolEdildi && (!sunucuDurumu.bagli || !sunucuDurumu.hazir) && (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold whitespace-nowrap"
+                style={{ color: 'var(--alert-rose-text)' }}
+              >
+                <span className="h-2 w-2 rounded-full bg-rose-500" />
+                <span className="hidden lg:inline">
+                  {!sunucuDurumu.bagli ? 'Sunucu Kapalı' : 'Servis Hazır Değil'}
                 </span>
-              )}
+              </span>
+            )}
 
-            {/* Kalan Kredi Rozeti + Anında Açılan Bilgi Balonu */}
+            {/* Kalan Kredi Rozeti (Hover yalnızca farede çalışır; dokunmatikte ilk dokunuşta açılır) */}
             <div
               className="relative"
-              onMouseEnter={() => setKrediBilgiAcik(true)}
-              onMouseLeave={() => setKrediBilgiAcik(false)}
+              onPointerEnter={(e) => {
+                if (e.pointerType === 'mouse') setKrediBilgiAcik(true)
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType === 'mouse') setKrediBilgiAcik(false)
+              }}
             >
               <button
                 type="button"
+                aria-expanded={krediBilgiAcik}
+                aria-label={`Kalan kredi: ${kredi !== null ? kredi : 'yükleniyor'}`}
                 onClick={() => setKrediBilgiAcik((v) => !v)}
                 onBlur={() => setKrediBilgiAcik(false)}
                 className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition hover:opacity-90 sm:px-3"
@@ -1435,55 +1758,92 @@ export default function App() {
               onClick={() => supabase.auth.signOut()}
               aria-label="Çıkış yap"
               title={`${session.user.email} — Çıkış Yap`}
-              className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition hover:opacity-90 md:flex"
+              className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold whitespace-nowrap transition hover:opacity-90 md:flex"
               style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>Çıkış</span>
+              <span className="hidden xl:inline">Çıkış</span>
             </button>
           </div>
         </header>
 
-        {/* Kurulum Uyarıları (Yalnızca eksik varsa görünür) */}
-        {sunucuDurumu.kontrolEdildi &&
+        {/* TÜM SEKMELERDE GÖRÜNEN GENEL HATA BİLDİRİMİ (K3) */}
+        {hata && (
+          <div
+            role="alert"
+            className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-xs font-medium"
+            style={{ color: 'var(--alert-rose-text)' }}
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{hata}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHata('')}
+              aria-label="Hata mesajını kapat"
+              className="cursor-pointer rounded p-0.5 opacity-80 hover:opacity-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Yerel geliştirme ortamı uyarısı (Canlı kullanıcılara iç dosya yolu göstermez) */}
+        {import.meta.env.DEV &&
+          sunucuDurumu.kontrolEdildi &&
           sunucuDurumu.bagli &&
-          sunucuDurumu.apiKeyHazir &&
-          !sunucuDurumu.supabaseSecretHazir && (
-            <div className="au-card mb-4 flex items-start gap-3 border-amber-500/30 bg-amber-500/10 p-4 text-sm">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-              <div>
-                <p className="font-semibold">Eksik Ayar: SUPABASE_SECRET_KEY</p>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                  <code>backend/ayarlar.env</code> içindeki{' '}
-                  <code>SUPABASE_SECRET_KEY=</code> satırına Supabase Secret Key değerini
-                  ekleyip kaydet.
-                </p>
-              </div>
+          !sunucuDurumu.hazir && (
+            <div
+              className="au-card mb-4 flex items-start gap-3 border-amber-500/35 bg-amber-500/12 p-4 text-xs"
+              style={{ color: 'var(--alert-amber-text)' }}
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Yerel geliştirme uyarısı: Backend ortam değişkenleri (GEMINI_API_KEY /
+                SUPABASE_SECRET_KEY) eksik görünüyor.
+              </span>
             </div>
           )}
 
-        {sunucuDurumu.kontrolEdildi &&
-          sunucuDurumu.bagli &&
-          !sunucuDurumu.apiKeyHazir && (
-            <div className="au-card mb-4 flex items-start gap-3 border-amber-500/30 bg-amber-500/10 p-4 text-sm">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-              <div>
-                <p className="font-semibold">Eksik Ayar: GEMINI_API_KEY</p>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                  <code>backend/ayarlar.env</code> dosyasına Google AI Studio API anahtarını
-                  yapıştırıp kaydet.
-                </p>
-              </div>
-            </div>
-          )}
-
-        {/* Plan Yükleniyor Durumu */}
+        {/* Plan Yükleniyor / Veri Yükleme Hatası Durumu */}
         {planAciliyor ? (
           <div className="au-card flex min-h-[420px] items-center justify-center p-8">
             <div className="flex items-center gap-2.5 text-sm" style={{ color: 'var(--muted)' }}>
               <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--c1)' }} />
               Plan yükleniyor...
             </div>
+          </div>
+        ) : veriYuklemeHatasi && !plan && aktifSekme !== 'yeni' && aktifSekme !== 'ayarlar' ? (
+          <div
+            role="alert"
+            className="au-card flex min-h-[380px] flex-col items-center justify-center p-8 text-center"
+          >
+            <AlertTriangle
+              className="mb-3 h-8 w-8"
+              style={{ color: 'var(--alert-amber-text)' }}
+            />
+            <h2 className="text-base font-bold" style={{ color: 'var(--text)' }}>
+              Planların Şu An Yüklenemedi
+            </h2>
+            <p
+              className="mt-1.5 max-w-md text-xs leading-relaxed"
+              style={{ color: 'var(--muted)' }}
+            >
+              {veriYuklemeHatasi} Kayıtlı planların silinmedi; bağlantını kontrol edip tekrar
+              deneyebilirsin.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setVeriYuklemeHatasi('')
+                kullaniciVerileriniYukle(aktifUserId, false)
+              }}
+              className="au-btn-primary mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Tekrar Dene
+            </button>
           </div>
         ) : (
           <>
@@ -1633,11 +1993,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        {dengelemeUyarisi && (
-                          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs font-medium text-amber-500">
-                            {dengelemeUyarisi}
-                          </div>
-                        )}
+                        {dengelemeUyariKutusu}
 
                         <div className="grid grid-cols-1 gap-2 pt-1 sm:flex sm:flex-wrap sm:items-center">
                           <button
@@ -1659,7 +2015,7 @@ export default function App() {
 
                           <button
                             type="button"
-                            onClick={handleYenidenDengele}
+                            onClick={() => handleYenidenDengele()}
                             disabled={dengeleniyor || kredi === 0}
                             className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0"
                             style={{
@@ -1687,27 +2043,13 @@ export default function App() {
                         dersRengi={aktifGorev ? dersRengiAl(aktifGorev.ders) : 'var(--c1)'}
                         asama={pomoAsama}
                         ayarlar={pomoAyarlari}
-                        kalanSn={pomoKalanSn}
+                        kalanSn={gosterilenKalanSn}
                         toplamSn={pomoToplamSn}
                         calisiyor={pomoCalisiyor}
-                        tamamlananPomo={
-                          aktifGorev ? pomoSayilari[aktifGorev.id] || 0 : 0
-                        }
-                        onBaslatDuraklat={() => setPomoCalisiyor((c) => !c)}
-                        onSifirla={() => {
-                          setPomoCalisiyor(false)
-                          setPomoKalanSn(
-                            asamaSuresiSn(
-                              pomoAsama,
-                              pomoAyarlari,
-                              aktifGorev,
-                              aktifGorevTamamlananSeans
-                            )
-                          )
-                        }}
-                        onAsamaAtla={() =>
-                          pomoAsamaSec(pomoAsama === 'odak' ? 'kisa' : 'odak')
-                        }
+                        tamamlananPomo={aktifGorevTamamlananSeans}
+                        onBaslatDuraklat={pomoBaslatDuraklat}
+                        onSifirla={pomoSifirla}
+                        onAsamaAtla={pomoAsamaAtla}
                         onAyarlaraGit={() => setAktifSekme('ayarlar')}
                         onYeniPlanAc={() => setAktifSekme('yeni')}
                         tumBloklarBitti={toplamBlok > 0 && bitenBlok === toplamBlok}
@@ -1784,7 +2126,7 @@ export default function App() {
                       )}
                     </section>
 
-                    {/* KART 4 (SAĞ ALT): HAFTA / PLAN RİTMİ VE STRATEJİ */}
+                    {/* KART 4 (SAĞ ALT): TÜM ÇALIŞMA GÜNLERİ RİTMİ VE STRATEJİ */}
                     <section className="au-card flex flex-col justify-between p-4 sm:p-6 lg:col-span-5">
                       <div>
                         <div className="flex items-center justify-between gap-2">
@@ -1793,16 +2135,16 @@ export default function App() {
                           </h3>
                           <span
                             className="inline-flex items-center gap-1 text-xs font-semibold"
-                            style={{ color: 'var(--c2)' }}
+                            style={{ color: okunakliDersMetinRengi('var(--c2)') }}
                           >
                             <Flame className="h-3.5 w-3.5" />
-                            {plan.gunluk_plan.length} gün
+                            {plan.gunluk_plan.length} çalışma günü
                           </span>
                         </div>
 
-                        {/* Yığılmış Günlük Sütun Grafiği (Tıklanabilir, mobilde taşmaz) */}
-                        <div className="mt-4 flex h-44 items-end gap-1.5 overflow-x-auto pb-1 sm:gap-2">
-                          {plan.gunluk_plan.slice(0, 10).map((gun) => {
+                        {/* Yığılmış Günlük Sütun Grafiği (14 günün tamamı gösterilir) */}
+                        <div className="mt-4 flex h-44 items-end gap-1.5 overflow-x-auto pb-1">
+                          {plan.gunluk_plan.map((gun) => {
                             const gunDk = gun.calisma_bloklari.reduce(
                               (acc, b) => acc + b.sure_dk,
                               0
@@ -1822,10 +2164,10 @@ export default function App() {
                                 type="button"
                                 onClick={() => setSeciliGunTarihi(gun.tarih)}
                                 title={`${formatTurkishDate(gun.tarih)} · ${dakikaFormatla(gunDk)}`}
-                                className="flex h-full min-w-[28px] flex-1 cursor-pointer flex-col items-center justify-end gap-1.5"
+                                className="flex h-full min-w-[26px] flex-1 cursor-pointer flex-col items-center justify-end gap-1.5"
                               >
                                 <div
-                                  className="flex w-full max-w-[30px] flex-col-reverse gap-0.5 overflow-hidden rounded-lg transition"
+                                  className="flex w-full max-w-[28px] flex-col-reverse gap-0.5 overflow-hidden rounded-lg transition"
                                   style={{
                                     height: `${yukseklikYuzde}%`,
                                     opacity: seciliMi || bugunMu ? 1 : 0.78,
@@ -1848,14 +2190,13 @@ export default function App() {
                                   ))}
                                 </div>
                                 <span
-                                  className="text-[11px] font-semibold"
+                                  className="text-[10px] font-semibold whitespace-nowrap"
                                   style={{
                                     color:
                                       seciliMi || bugunMu ? 'var(--text)' : 'var(--muted)',
                                   }}
                                 >
-                                  {gunAdi}
-                                  <span className="hidden sm:inline"> {gunSayi}</span>
+                                  {gunAdi} {gunSayi}
                                 </span>
                               </button>
                             )
@@ -1931,7 +2272,6 @@ export default function App() {
                       </div>
 
                       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                        {/* Görünüm Seçici */}
                         <div
                           className="grid grid-cols-2 rounded-xl border p-1 text-xs sm:inline-flex"
                           style={{
@@ -2012,7 +2352,7 @@ export default function App() {
 
                           <button
                             type="button"
-                            onClick={handleYenidenDengele}
+                            onClick={() => handleYenidenDengele()}
                             disabled={dengeleniyor || kredi === 0}
                             className="au-btn-primary col-span-2 inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-1 sm:min-h-0"
                           >
@@ -2025,18 +2365,14 @@ export default function App() {
                       </div>
                     </div>
 
-                    {dengelemeUyarisi && (
-                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-500">
-                        {dengelemeUyarisi}
-                      </div>
-                    )}
+                    {dengelemeUyariKutusu}
 
-                    {/* Yeniden Dengeleme Öncesi Hızlı Saat / Tarih Düzenleme Çekmecesi */}
+                    {/* Yeniden Dengeleme Öncesi Aktif Plan Saat / Tarih Düzenleme Çekmecesi */}
                     {duzenlemeAcik && (
                       <div className="au-card space-y-3 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-xs font-bold" style={{ color: 'var(--text)' }}>
-                            Yeniden Dengeleme Parametreleri
+                            Aktif Plan Dengeleme Ayarları
                           </p>
                           <span className="text-xs" style={{ color: 'var(--muted)' }}>
                             Günlük süre veya sınav tarihi değiştiyse güncelleyip{' '}
@@ -2045,7 +2381,7 @@ export default function App() {
                         </div>
 
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                          {dersler.map((d) => (
+                          {dengeDersler.map((d, idx) => (
                             <div
                               key={d.id}
                               className="flex flex-col gap-2 rounded-xl border p-3 sm:flex-row sm:items-center sm:p-2.5"
@@ -2061,18 +2397,23 @@ export default function App() {
                                 />
                                 <input
                                   type="text"
+                                  maxLength={100}
+                                  aria-label={`Ders ${idx + 1} adı`}
                                   value={d.ad}
-                                  onChange={(e) => dersGuncelle(d.id, 'ad', e.target.value)}
+                                  onChange={(e) =>
+                                    dengeDersGuncelle(d.id, 'ad', e.target.value)
+                                  }
                                   className="au-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                                 />
                               </div>
                               <input
                                 type="date"
+                                aria-label={`${d.ad || `Ders ${idx + 1}`} sınav tarihi`}
                                 min={bugunIso}
                                 max={getFutureDate(365)}
                                 value={d.sinav_tarihi}
                                 onChange={(e) =>
-                                  dersGuncelle(d.id, 'sinav_tarihi', e.target.value)
+                                  dengeDersGuncelle(d.id, 'sinav_tarihi', e.target.value)
                                 }
                                 className="au-input w-full rounded-lg px-2.5 py-1.5 text-xs sm:w-auto"
                               />
@@ -2081,19 +2422,28 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-4 pt-1">
-                          <label className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+                          <label
+                            htmlFor="denge-gunluk-saat"
+                            className="text-xs font-semibold"
+                            style={{ color: 'var(--muted)' }}
+                          >
                             Günlük Çalışma Süresi:{' '}
-                            <strong style={{ color: 'var(--text)' }}>{gunlukSaat} saat</strong>
+                            <strong style={{ color: 'var(--text)' }}>
+                              {dengeGunlukSaat} saat
+                            </strong>
                           </label>
                           <input
+                            id="denge-gunluk-saat"
                             type="range"
                             min="1"
                             max="10"
                             step="0.5"
-                            value={gunlukSaat}
+                            value={dengeGunlukSaat}
                             onChange={(e) => {
+                              dengeleIstekAnahtariRef.current = null
                               setDengelemeUyarisi('')
-                              setGunlukSaat(Number(e.target.value))
+                              setDengeYarindanOnerisi(false)
+                              setDengeGunlukSaat(Number(e.target.value))
                             }}
                             className="au-range max-w-xs flex-1"
                           />
@@ -2114,9 +2464,11 @@ export default function App() {
                                 className="cursor-pointer rounded-lg border px-3 py-1 font-semibold"
                                 style={{
                                   borderColor:
-                                    haftaSayfasi === idx ? 'var(--c1)' : 'var(--line)',
+                                    guvenliHaftaSayfasi === idx
+                                      ? 'var(--c1)'
+                                      : 'var(--line)',
                                   backgroundColor:
-                                    haftaSayfasi === idx
+                                    guvenliHaftaSayfasi === idx
                                       ? 'color-mix(in srgb, var(--c1) 15%, transparent)'
                                       : 'var(--surface)',
                                   color: 'var(--text)',
@@ -2163,95 +2515,119 @@ export default function App() {
                                   <div
                                     key={sinavDersi}
                                     className="mb-1.5 rounded-lg px-2 py-1 text-center text-[10px] font-bold tracking-wide text-white uppercase"
-                                    style={{ backgroundColor: dersRengiAl(sinavDersi) }}
+                                    style={{
+                                      backgroundColor: `color-mix(in srgb, ${dersRengiAl(sinavDersi)} 78%, #0f172a)`,
+                                    }}
                                   >
                                     {sinavDersi} sınavı
                                   </div>
                                 ))}
 
-                                <div className="space-y-1.5">
-                                  {gun.calisma_bloklari.map((b) => {
-                                    const renk = dersRengiAl(b.ders)
-                                    const bitti = Boolean(b.tamamlandi)
-                                    const canli =
-                                      aktifGorev?.id === b.id &&
-                                      pomoCalisiyor &&
-                                      pomoAsama === 'odak'
-                                    const tPomo = pomodoroToplamHesapla(
-                                      b.sure_dk,
-                                      pomoAyarlari.odakDk
-                                    )
-                                    const dPomo = pomoSayilari[b.id] || 0
+                                {gun.calisma_bloklari.length === 0 ? (
+                                  <p
+                                    className="mt-2 text-center text-[11px]"
+                                    style={{ color: 'var(--muted)' }}
+                                  >
+                                    Planlı çalışma bloğu yok
+                                  </p>
+                                ) : (
+                                  <div className="space-y-1.5">
+                                    {gun.calisma_bloklari.map((b) => {
+                                      const renk = dersRengiAl(b.ders)
+                                      const metinRengi = okunakliDersMetinRengi(renk)
+                                      const bitti = Boolean(b.tamamlandi)
+                                      const canli =
+                                        aktifGorev?.id === b.id &&
+                                        pomoCalisiyor &&
+                                        pomoAsama === 'odak'
+                                      const tPomo = pomodoroToplamHesapla(
+                                        b.sure_dk,
+                                        pomoAyarlari.odakDk
+                                      )
+                                      const dPomo = pomoSayilari[b.id] || 0
 
-                                    return (
-                                      <div
-                                        key={b.id}
-                                        onClick={() => blokToggle(b.id, bitti)}
-                                        className="group relative cursor-pointer overflow-hidden rounded-lg p-2 text-xs leading-snug transition"
-                                        style={{
-                                          backgroundColor: `color-mix(in srgb, ${renk} 14%, transparent)`,
-                                          borderLeft: `3px solid ${renk}`,
-                                          opacity: bitti ? 0.5 : 1,
-                                          boxShadow: canli ? `0 0 0 2px ${renk}` : 'none',
-                                        }}
-                                      >
-                                        <div className="flex items-center justify-between gap-1">
-                                          <strong className="truncate text-[11px] font-bold">
-                                            {b.ders}
-                                            {bitti ? ' ✓' : ''}
-                                          </strong>
-                                          {!bitti && (
+                                      return (
+                                        <div
+                                          key={b.id}
+                                          className="relative overflow-hidden rounded-lg p-2 text-xs leading-snug transition"
+                                          style={{
+                                            backgroundColor: `color-mix(in srgb, ${renk} 14%, transparent)`,
+                                            borderLeft: `3px solid ${renk}`,
+                                            opacity: bitti ? 0.52 : 1,
+                                            boxShadow: canli ? `0 0 0 2px ${renk}` : 'none',
+                                          }}
+                                        >
+                                          <div className="flex items-start justify-between gap-1">
                                             <button
                                               type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation()
-                                                goreveOdakla({ ...b, tarih: gun.tarih })
-                                                setAktifSekme('bugun')
-                                              }}
-                                              title="Bu bloğa Pomodoro ile odaklan"
-                                              className="-m-1 cursor-pointer rounded-md p-1.5 opacity-80 transition hover:opacity-100"
-                                              style={{ color: renk }}
+                                              aria-pressed={bitti}
+                                              onClick={() => blokToggle(b.id, bitti)}
+                                              className="min-w-0 flex-1 cursor-pointer text-left"
                                             >
-                                              <Play className="h-3.5 w-3.5 fill-current" />
+                                              <strong
+                                                className="block truncate text-[11px] font-bold"
+                                                style={{ color: metinRengi }}
+                                              >
+                                                {b.ders}
+                                                {bitti ? ' ✓' : ''}
+                                              </strong>
+                                              <span
+                                                className={`line-clamp-2 block text-[11px] ${
+                                                  bitti ? 'line-through' : ''
+                                                }`}
+                                                style={{ color: 'var(--text)' }}
+                                              >
+                                                {b.konu}
+                                              </span>
                                             </button>
-                                          )}
-                                        </div>
-                                        <p
-                                          className={`line-clamp-2 text-[11px] ${
-                                            bitti ? 'line-through' : ''
-                                          }`}
-                                          style={{ color: 'var(--text)' }}
-                                        >
-                                          {b.konu}
-                                        </p>
-                                        <span
-                                          className="mt-1 block text-[10px]"
-                                          style={{ color: 'var(--muted)' }}
-                                        >
+
+                                            {!bitti && (
+                                              <button
+                                                type="button"
+                                                aria-label={`${b.ders} — ${b.konu} bloğuna odaklan`}
+                                                onClick={() => {
+                                                  goreveOdakla({ ...b, tarih: gun.tarih })
+                                                  setAktifSekme('bugun')
+                                                }}
+                                                title="Bu bloğa Pomodoro ile odaklan"
+                                                className="-m-1 shrink-0 cursor-pointer rounded-md p-1.5 opacity-80 transition hover:opacity-100"
+                                                style={{ color: metinRengi }}
+                                              >
+                                                <Play className="h-3.5 w-3.5 fill-current" />
+                                              </button>
+                                            )}
+                                          </div>
+
+                                          <span
+                                            className="mt-1 block text-[10px]"
+                                            style={{ color: 'var(--muted)' }}
+                                          >
+                                            {canli && (
+                                              <span
+                                                className="au-blink mr-1"
+                                                style={{ color: renk }}
+                                              >
+                                                ●
+                                              </span>
+                                            )}
+                                            {b.sure_dk} dk · {bitti ? tPomo : dPomo}/{tPomo}{' '}
+                                            seans
+                                          </span>
+
                                           {canli && (
                                             <span
-                                              className="au-blink mr-1"
-                                              style={{ color: renk }}
-                                            >
-                                              ●
-                                            </span>
+                                              className="absolute bottom-0 left-0 h-[3px] transition-all duration-1000"
+                                              style={{
+                                                width: `${pomoYuzde}%`,
+                                                backgroundColor: renk,
+                                              }}
+                                            />
                                           )}
-                                          {b.sure_dk} dk · {bitti ? tPomo : dPomo}/{tPomo} seans
-                                        </span>
-
-                                        {canli && (
-                                          <span
-                                            className="absolute bottom-0 left-0 h-[3px] transition-all duration-1000"
-                                            style={{
-                                              width: `${pomoYuzde}%`,
-                                              backgroundColor: renk,
-                                            }}
-                                          />
-                                        )}
-                                      </div>
-                                    )
-                                  })}
-                                </div>
+                                        </div>
+                                      )
+                                    })}
+                                  </div>
+                                )}
                               </div>
                             )
                           })}
@@ -2329,27 +2705,16 @@ export default function App() {
                 dersRengiAl={dersRengiAl}
                 asama={pomoAsama}
                 ayarlar={pomoAyarlari}
-                kalanSn={pomoKalanSn}
+                kalanSn={gosterilenKalanSn}
                 toplamSn={pomoToplamSn}
                 calisiyor={pomoCalisiyor}
                 odakSayaci={pomoOdakSayaci}
+                toplamOdakDk={toplamOdakDk}
                 pomoSayilari={pomoSayilari}
                 onAsamaSec={pomoAsamaSec}
-                onBaslatDuraklat={() => setPomoCalisiyor((c) => !c)}
-                onSifirla={() => {
-                  setPomoCalisiyor(false)
-                  setPomoKalanSn(
-                    asamaSuresiSn(
-                      pomoAsama,
-                      pomoAyarlari,
-                      aktifGorev,
-                      aktifGorevTamamlananSeans
-                    )
-                  )
-                }}
-                onAsamaAtla={() =>
-                  pomoAsamaSec(pomoAsama === 'odak' ? 'kisa' : 'odak')
-                }
+                onBaslatDuraklat={pomoBaslatDuraklat}
+                onSifirla={pomoSifirla}
+                onAsamaAtla={pomoAsamaAtla}
                 onGorevSec={(g) => goreveOdakla(g)}
                 onGorevTamamla={(id, durum) => blokToggle(id, durum)}
                 onAyarlaraGit={() => setAktifSekme('ayarlar')}
@@ -2381,17 +2746,22 @@ export default function App() {
                   {/* Plan Başlığı */}
                   <div>
                     <label
+                      htmlFor="yeni-plan-baslik"
                       className="mb-1.5 block text-xs font-semibold"
                       style={{ color: 'var(--muted)' }}
                     >
                       Plan Başlığı <span className="opacity-70">(opsiyonel)</span>
                     </label>
                     <input
+                      id="yeni-plan-baslik"
                       type="text"
                       maxLength={100}
                       placeholder="Örn: Final Haftası — Güz 2026"
                       value={planBasligi}
-                      onChange={(e) => setPlanBasligi(e.target.value)}
+                      onChange={(e) => {
+                        olusturIstekAnahtariRef.current = null
+                        setPlanBasligi(e.target.value)
+                      }}
                       className="au-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                     />
                   </div>
@@ -2399,16 +2769,17 @@ export default function App() {
                   {/* Dinamik Ders Satırları */}
                   <div>
                     <div className="mb-2.5 flex items-center justify-between">
-                      <label
+                      <span
                         className="text-xs font-semibold"
                         style={{ color: 'var(--muted)' }}
                       >
-                        Dersler · Sınav Tarihi · Zorluk
-                      </label>
+                        Dersler · Sınav Tarihi · Zorluk ({dersler.length}/{MAKS_DERS_SAYISI})
+                      </span>
                       <button
                         type="button"
                         onClick={dersEkle}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition hover:opacity-90"
+                        disabled={dersler.length >= MAKS_DERS_SAYISI}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                         style={{
                           borderColor: 'color-mix(in srgb, var(--c1) 32%, transparent)',
                           backgroundColor: 'color-mix(in srgb, var(--c1) 12%, transparent)',
@@ -2442,6 +2813,8 @@ export default function App() {
                                 <input
                                   type="text"
                                   required
+                                  maxLength={100}
+                                  aria-label={`Ders ${index + 1} adı`}
                                   placeholder={`Ders #${index + 1} (Örn: Algoritmalar)`}
                                   value={ders.ad}
                                   onChange={(e) =>
@@ -2456,6 +2829,7 @@ export default function App() {
                                 <input
                                   type="date"
                                   required
+                                  aria-label={`Ders ${index + 1} sınav tarihi`}
                                   min={bugunIso}
                                   max={getFutureDate(365)}
                                   value={ders.sinav_tarihi}
@@ -2466,7 +2840,7 @@ export default function App() {
                                 />
                               </div>
 
-                              {/* Zorluk Seçici + Sil (Telefonlarda Rahat Dokunulan 32px Düğmeler) */}
+                              {/* Zorluk Seçici + Sil */}
                               <div className="flex items-center justify-between gap-2 sm:col-span-3 sm:justify-end">
                                 <div className="flex items-center gap-1.5">
                                   <span
@@ -2484,7 +2858,7 @@ export default function App() {
                                         onClick={() =>
                                           dersGuncelle(ders.id, 'zorluk', seviye)
                                         }
-                                        aria-label={`Zorluk ${seviye}`}
+                                        aria-label={`Ders ${index + 1} zorluk ${seviye}`}
                                         title={`Zorluk ${seviye}/5`}
                                         className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[11px] font-bold transition sm:h-5 sm:w-5 sm:text-[10px]"
                                         style={{
@@ -2503,7 +2877,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => dersSil(ders.id)}
-                                    aria-label="Dersi sil"
+                                    aria-label={`Ders ${index + 1} sil`}
                                     title="Dersi sil"
                                     className="cursor-pointer rounded-lg p-2 transition hover:text-rose-500 sm:p-1.5"
                                     style={{ color: 'var(--muted)' }}
@@ -2528,6 +2902,8 @@ export default function App() {
                               ) : (
                                 <input
                                   type="text"
+                                  maxLength={500}
+                                  aria-label={`Ders ${index + 1} alt konuları`}
                                   placeholder="Alt konular (Örn: Dinamik Programlama, Graf Algoritmaları)"
                                   value={ders.konular}
                                   onChange={(e) =>
@@ -2553,6 +2929,7 @@ export default function App() {
                   >
                     <div className="mb-2 flex items-center justify-between text-xs">
                       <label
+                        htmlFor="yeni-gunluk-saat"
                         className="flex items-center gap-1.5 font-semibold"
                         style={{ color: 'var(--muted)' }}
                       >
@@ -2562,18 +2939,22 @@ export default function App() {
                       <span className="font-bold" style={{ color: 'var(--text)' }}>
                         {gunlukSaat} saat{' '}
                         <span className="font-normal" style={{ color: 'var(--muted)' }}>
-                          (≈ {Math.round(gunlukSaat * 2)} Pomodoro)
+                          (≈ {Math.round((gunlukSaat * 60) / pomoAyarlari.odakDk)} seans)
                         </span>
                       </span>
                     </div>
 
                     <input
+                      id="yeni-gunluk-saat"
                       type="range"
                       min="1"
                       max="10"
                       step="0.5"
                       value={gunlukSaat}
-                      onChange={(e) => setGunlukSaat(Number(e.target.value))}
+                      onChange={(e) => {
+                        olusturIstekAnahtariRef.current = null
+                        setGunlukSaat(Number(e.target.value))
+                      }}
                       className="au-range w-full"
                     />
                   </div>
@@ -2589,12 +2970,6 @@ export default function App() {
                     >
                       Sınavlarına 14 günden fazla süre olduğu için en öncelikli{' '}
                       <strong>ilk 14 gün</strong> detaylı planlanacaktır.
-                    </div>
-                  )}
-
-                  {hata && (
-                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium text-rose-500">
-                      {hata}
                     </div>
                   )}
 
@@ -2622,7 +2997,7 @@ export default function App() {
             )}
 
             {/* =========================================================
-                SEKME 4: GEÇMİŞ PLANLARIM
+                SEKME 5: GEÇMİŞ PLANLARIM (ONAYLI SİLME İLE)
                ========================================================= */}
             {aktifSekme === 'gecmis' && (
               <div className="mx-auto max-w-3xl space-y-4">
@@ -2634,7 +3009,7 @@ export default function App() {
                     Geçmiş Planlarım
                   </h2>
                   <p className="mt-0.5 text-sm" style={{ color: 'var(--muted)' }}>
-                    Kaydedilmiş planlarını tek tıkla açabilir veya temizleyebilirsin.
+                    Kaydedilmiş planlarını tek tıkla açabilir veya güvenle silebilirsin.
                   </p>
                 </div>
 
@@ -2648,6 +3023,8 @@ export default function App() {
                   <div className="space-y-2.5">
                     {gecmisPlanlar.map((p) => {
                       const aktifPlanMi = plan?.id === p.id
+                      const onayBekliyor = silOnayPlanId === p.id
+
                       return (
                         <div
                           key={p.id}
@@ -2681,41 +3058,67 @@ export default function App() {
                               )}
                             </div>
                             <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                              {p.toplam_kalan_gun} gün · {p.gunluk_saat} saat/gün ·{' '}
+                              {p.toplam_kalan_gun} çalışma günü · {p.gunluk_saat} saat/gün ·{' '}
                               {formatShortDateTime(p.created_at)}
                             </p>
                           </div>
 
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                handlePlanSec(p.id)
-                              }}
-                              className="cursor-pointer rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
-                              style={{
-                                borderColor: 'var(--line)',
-                                backgroundColor: 'var(--surface-subtle)',
-                                color: 'var(--text)',
-                              }}
-                            >
-                              {aktifPlanMi ? 'Görüntüle' : 'Aç'}
-                            </button>
+                          <div
+                            className="flex items-center gap-2"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {onayBekliyor ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handlePlanSil(e, p.id)}
+                                  className="cursor-pointer rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-bold"
+                                  style={{ color: 'var(--alert-rose-text)' }}
+                                >
+                                  Evet, Sil
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSilOnayPlanId(null)}
+                                  className="cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                                  style={{
+                                    borderColor: 'var(--line)',
+                                    color: 'var(--muted)',
+                                  }}
+                                >
+                                  Vazgeç
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlanSec(p.id)}
+                                  className="cursor-pointer rounded-xl border px-3.5 py-1.5 text-xs font-semibold"
+                                  style={{
+                                    borderColor: 'var(--line)',
+                                    backgroundColor: 'var(--surface-subtle)',
+                                    color: 'var(--text)',
+                                  }}
+                                >
+                                  {aktifPlanMi ? 'Görüntüle' : 'Aç'}
+                                </button>
 
-                            <button
-                              type="button"
-                              onClick={(e) => handlePlanSil(e, p.id)}
-                              aria-label="Planı sil"
-                              title="Planı sil"
-                              className="cursor-pointer rounded-xl border p-2 transition hover:text-rose-500"
-                              style={{
-                                borderColor: 'var(--line)',
-                                color: 'var(--muted)',
-                              }}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSilOnayPlanId(p.id)}
+                                  aria-label={`${p.baslik} planını sil`}
+                                  title="Planı sil"
+                                  className="cursor-pointer rounded-xl border p-2 transition hover:text-rose-500"
+                                  style={{
+                                    borderColor: 'var(--line)',
+                                    color: 'var(--muted)',
+                                  }}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
                       )
@@ -2741,6 +3144,8 @@ export default function App() {
                 onSeansSayacSifirla={() => {
                   setPomoSayilari({})
                   setPomoOdakSayaci(0)
+                  setToplamOdakDk(0)
+                  setPomoDuraklatildiSn(null)
                   kisaBildirimGoster('Yerel seans sayaçları sıfırlandı.')
                 }}
                 email={session.user.email}
@@ -2752,9 +3157,14 @@ export default function App() {
         )}
       </div>
 
-      {/* Plan Üretilirken / Dengelenirken Canlı Adım Katmanı */}
+      {/* Plan Üretilirken / Dengelenirken Canlı Adım Katmanı (Alt menünün üstünde z-50 modal) */}
       {(yukleniyor || dengeleniyor) && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={dengeleniyor ? 'Takvim yeniden dengeleniyor' : 'Plan hazırlanıyor'}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+        >
           <div
             className="au-card au-shine w-full max-w-sm p-6"
             style={{ backgroundColor: 'var(--surface-solid)' }}
@@ -2800,10 +3210,10 @@ export default function App() {
         </div>
       )}
 
-      {/* MOBİL ALT UYGULAMA MENÜSÜ (iOS / Android Alt Dock) */}
+      {/* MOBİL ALT UYGULAMA MENÜSÜ */}
       <nav
         aria-label="Mobil alt menü"
-        className="au-bottom-dock fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 px-1 pt-1.5 md:hidden"
+        className="au-bottom-dock fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 pt-1.5 md:hidden"
       >
         {MENULER.map(({ id, mobilEtiket, Ikon }) => {
           const aktif = aktifSekme === id
@@ -2811,12 +3221,14 @@ export default function App() {
             <button
               key={id}
               type="button"
+              disabled={yukleniyor || dengeleniyor}
               onClick={() => {
                 setHata('')
                 setDengelemeUyarisi('')
+                setDengeYarindanOnerisi(false)
                 setAktifSekme(id)
               }}
-              className="relative flex min-h-[52px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1 transition"
+              className="relative flex min-h-[52px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1 transition disabled:opacity-50"
               style={{
                 color: aktif ? 'var(--text)' : 'var(--muted)',
               }}
@@ -2848,11 +3260,11 @@ export default function App() {
         })}
       </nav>
 
-      {/* Alt Bildirim Çubuğu (Toast) */}
+      {/* Alt Bildirim Çubuğu (Toast — mobil alt menüyle çakışmaz) */}
       {bildirim && (
         <div
           role="status"
-          className="fixed bottom-20 left-3 right-3 z-50 mx-auto max-w-sm rounded-xl px-4 py-2.5 text-center text-xs font-semibold shadow-xl md:right-auto md:bottom-6 md:left-1/2 md:w-auto md:-translate-x-1/2"
+          className="au-toast-offset fixed right-3 left-3 z-50 mx-auto max-w-sm rounded-xl px-4 py-2.5 text-center text-xs font-semibold shadow-xl md:right-auto md:left-1/2 md:w-auto md:-translate-x-1/2"
           style={{
             backgroundColor: 'var(--text)',
             color: 'var(--bg)',
@@ -2865,7 +3277,7 @@ export default function App() {
       <TakvimIndirModal
         plan={plan}
         acik={icsModalAcik}
-        onKapat={() => setIcsModalAcik(false)}
+        onKapat={icsModalKapat}
       />
     </div>
   )

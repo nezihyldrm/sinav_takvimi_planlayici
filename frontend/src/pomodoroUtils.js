@@ -52,11 +52,12 @@ export function asamaSuresiSn(
   if (asama === 'kisa') return ayarlar.kisaMolaDk * 60
   if (asama === 'uzun') return ayarlar.uzunMolaDk * 60
   if (aktifGorev && Number(aktifGorev.sure_dk) > 0) {
-    const kalanBlokDk = Math.max(
-      1,
+    const kalanBlokDk =
       Number(aktifGorev.sure_dk) - (Number(tamamlananSeans) || 0) * ayarlar.odakDk
-    )
-    return Math.min(ayarlar.odakDk, kalanBlokDk) * 60
+    // Yalnızca pozitif kalan süre varsa kısalt; blok süresi zaten dolduysa (ekstra seans) tam odak süresine dön
+    if (kalanBlokDk > 0) {
+      return Math.min(ayarlar.odakDk, kalanBlokDk) * 60
+    }
   }
   return ayarlar.odakDk * 60
 }

@@ -11,8 +11,9 @@ Kullanım:
 
 import argparse
 from datetime import date, timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -24,6 +25,9 @@ from schemas import (
     CalismaPlaniResponse,
     DersGirdisi,
     GunlukPlan,
+    HamCalismaBloku,
+    HamCalismaPlaniResponse,
+    HamGunlukPlan,
     KayitliCalismaBloku,
     KayitliGunlukPlan,
     PlanApiYaniti,
@@ -35,7 +39,7 @@ from schemas import (
 
 
 def test_girdi_korumalari():
-    print("=== 1. Girdi Korumaları (Offline) ===")
+    print("=== 1. Girdi Korumaları & Ders Eşleştirme (Offline) ===")
     bugun = turkiye_bugun()
     dun = (bugun - timedelta(days=1)).isoformat()
     gelecek_3 = (bugun + timedelta(days=3)).isoformat()
@@ -52,7 +56,15 @@ def test_girdi_korumalari():
         assert "geçmişte olamaz" in str(err)
         print("  [OK] Geçmiş sınav tarihi engellendi.")
 
-    # 1.2 Mükerrer ders adı (İ/i duyarlı) engellenmeli
+    # 1.2 Tiresiz / kompakt tarih ('20270105') kesin reddedilmeli (Küçük #22)
+    try:
+        DersGirdisi(ad="Kimya", sinav_tarihi="20270105", zorluk=3)
+        raise AssertionError("Tiresiz YYYYMMDD tarihi kabul edilmemeliydi!")
+    except ValidationError as err:
+        assert "YYYY-AA-GG" in str(err)
+        print("  [OK] Tiresiz tarih ('20270105') kesin olarak reddedildi.")
+
+    # 1.3 Mükerrer ders adı (İ/i duyarlı) engellenmeli
     try:
         PlanOlusturIstegi(
             dersler=[
@@ -66,14 +78,14 @@ def test_girdi_korumalari():
         assert "birden fazla kez" in str(err)
         print("  [OK] Mükerrer ders adı engellendi.")
 
-    # 1.3 Anlamsız / özel karakterli ders adı engellenmeli
+    # 1.4 Anlamsız / özel karakterli ders adı engellenmeli
     try:
         DersGirdisi(ad="   ---   ", sinav_tarihi=gelecek_3, zorluk=3)
         raise AssertionError("Boş/özel karakterli ders adı kabul edilmemeliydi!")
     except ValidationError:
         print("  [OK] Anlamsız ders adı engellendi.")
 
-    # 1.4 1 yıldan uzak tarih engellenmeli
+    # 1.5 1 yıldan uzak tarih engellenmeli
     try:
         PlanOlusturIstegi(
             dersler=[DersGirdisi(ad="Fizik", sinav_tarihi=cok_uzak, zorluk=3)],
@@ -84,14 +96,14 @@ def test_girdi_korumalari():
         assert "1 yıldan daha uzak" in str(err)
         print("  [OK] 1 yıldan uzak sınav tarihi engellendi.")
 
-    # 1.5 Tekil blok süresi 90 dk üstü şema düzeyinde reddedilmeli (Açık #1)
+    # 1.6 Tekil doğrulanmış blok süresi 90 dk üstü şema düzeyinde reddedilmeli (Açık #1)
     try:
         CalismaBloku(ders="Algoritmalar", konu="Graf", sure_dk=120, odak="Konu Anlatımı")
         raise AssertionError("120 dk tekil blok şemadan geçmemeliydi!")
     except ValidationError:
-        print("  [OK] 90 dk üstü (120 dk) çalışma bloğu Pydantic şemasında reddedildi.")
+        print("  [OK] 90 dk üstü (120 dk) doğrulanmış çalışma bloğu Pydantic şemasında reddedildi.")
 
-    # 1.6 Yeniden dengelemede geçmiş sınav otomatik elenmeli
+    # 1.7 Yeniden dengelemede geçmiş sınav otomatik elenmeli
     istek = YenidenDengeleIstegi(
         dersler=[
             DersGirdisi(ad="Biten Ders", sinav_tarihi=dun, zorluk=3),
@@ -102,7 +114,7 @@ def test_girdi_korumalari():
     assert len(istek.dersler) == 1 and istek.dersler[0].ad == "Kalan Ders"
     print("  [OK] Yeniden dengelemede geçmiş sınav otomatik filtrelendi.")
 
-    # 1.7 Çok uzun başlığa '(Dengelenmiş)' eklense bile 120 karaktere güvenle kırpılmalı
+    # 1.8 Çok uzun başlığa '(Dengelenmiş)' eklense bile 120 karaktere güvenle kırpılmalı
     uzun_baslik = "A" * 118 + " (Dengelenmiş)"
     istek_uzun = YenidenDengeleIstegi(
         baslik=uzun_baslik,
@@ -112,53 +124,61 @@ def test_girdi_korumalari():
     assert len(istek_uzun.baslik) == 120
     print("  [OK] 120 karakteri aşan başlık hatasız kırpıldı.")
 
-    # 1.8 Fizik 1 ile Fizik 2 veya tek harfli kısa ders adları birbirine karışmamalı
+    # 1.9 Numaralı / Romen rakamlı ve kısa ders adları kesinlikle birbirine karışmamalı (Q5 / Küçük #22)
     harita = {
         "fizik 1": ("Fizik 1", bugun),
+        "matematik": ("Matematik", bugun),
         "organik kimya": ("Organik Kimya", bugun),
         "kimya": ("Kimya", bugun),
         "ağ": ("Ağ", bugun),
     }
     assert _ders_eslestir("Fizik 2", harita) is None
+    assert _ders_eslestir("Fizik", harita) is None, "'Fizik' numarasız olduğu için 'Fizik 1' ile eşleşmemeli!"
+    assert _ders_eslestir("Fizik I", harita)[0] == "Fizik 1", "Romen rakamı 'Fizik I' -> 'Fizik 1' eşleşmeli!"
+    assert _ders_eslestir("Fizik II", harita) is None
+    assert _ders_eslestir("Matematik 2", harita) is None, "'Matematik 2' -> 'Matematik' ile eşleşmemeli!"
     assert _ders_eslestir("Organik Kimya Lab", harita)[0] == "Organik Kimya"
-    assert _ders_eslestir("Coğrafya", harita) is None  # 'ağ' alt dizgesiyle yanlış eşleşmemeli!
-    print("  [OK] Benzer/kısa ders adları ('Fizik 1' vs 'Fizik 2', 'Ağ' vs 'Coğrafya') çakışmadı.")
+    assert _ders_eslestir("Coğrafya", harita) is None
+    print("  [OK] Numaralı/Romen rakamlı ders adları ('Fizik' vs 'Fizik 1', 'Matematik 2' vs 'Matematik') ayrıştırıldı.")
 
 
 def test_cikti_son_kontrol_filtresi():
-    print("\n=== 2. Çıktı Son-Kontrol Filtresi (Offline — Açık #1) ===")
+    print("\n=== 2. Çıktı Son-Kontrol, 95 dk Kırpma, Eksik Ders Tamamlama & Bugün Kapasitesi (Offline) ===")
     bugun = date.today()
     g1 = (bugun + timedelta(days=1)).isoformat()
     g2 = (bugun + timedelta(days=2)).isoformat()
+    g3 = (bugun + timedelta(days=3)).isoformat()
 
     dersler = [
         DersGirdisi(ad="Algoritmalar", sinav_tarihi=g1, zorluk=5),
         DersGirdisi(ad="Veritabanı", sinav_tarihi=g2, zorluk=3),
+        DersGirdisi(ad="İşletim Sistemleri", sinav_tarihi=g3, zorluk=4, konular="Süreç Yönetimi, Bellek"),
     ]
 
-    # Kasıtlı bozuk çıktı:
+    # Kasıtlı sorunlu ham Gemini çıktısı:
     # - Listede olmayan uydurma "Astroloji" dersi var -> reddedilmeli!
     # - g2 gününe sınavı g1'de bitmiş Algoritmalar konmuş -> silinmeli!
-    # - Günlük 120 dk sınırı aşılmış -> kırpılmalı!
-    sahte_plan = CalismaPlaniResponse(
+    # - Ham blokta 95 dk süre var -> çökmeden 90 dk'ya kırpılmalı (O9)!
+    # - "İşletim Sistemleri" unutulmuş -> otomatik en az 1 blok eklenmeli (Orta #16)!
+    sahte_ham_plan = HamCalismaPlaniResponse(
         toplam_kalan_gun=99,
         genel_strateji="Test stratejisi",
         gunluk_plan=[
-            GunlukPlan(
+            HamGunlukPlan(
                 tarih=g2,
                 calisma_bloklari=[
-                    CalismaBloku(ders="Astroloji", konu="Uydurma Ders", sure_dk=45, odak="Konu Anlatımı"),
-                    CalismaBloku(ders="Algoritmalar", konu="Sınavı Geçmiş", sure_dk=60, odak="Konu Tekrarı"),
-                    CalismaBloku(ders="veritabanı", konu="SQL", sure_dk=90, odak="Soru Çözümü"),
-                    CalismaBloku(ders="Veritabanı", konu="İndeksleme", sure_dk=60, odak="Konu Anlatımı"),
+                    HamCalismaBloku(ders="Astroloji", konu="Uydurma Ders", sure_dk=45, odak="Konu Anlatımı"),
+                    HamCalismaBloku(ders="Algoritmalar", konu="Sınavı Geçmiş", sure_dk=60, odak="Konu Tekrarı"),
+                    HamCalismaBloku(ders="veritabanı", konu="SQL", sure_dk=95, odak="Soru Çözümü"),
+                    HamCalismaBloku(ders="Veritabanı", konu="İndeksleme", sure_dk=60, odak="Konu Anlatımı"),
                 ],
                 gunun_ipucu="İpucu 2",
             ),
-            GunlukPlan(
+            HamGunlukPlan(
                 tarih=g1,
                 calisma_bloklari=[
-                    CalismaBloku(ders="Algoritmalar", konu="Son Tekrar (33 dk -> 30 dk inmeli)", sure_dk=33, odak="Konu Tekrarı"),
-                    CalismaBloku(ders="Algoritmalar", konu="Sınav Günü Fazladan 2. Blok", sure_dk=25, odak="Soru Çözümü"),
+                    HamCalismaBloku(ders="Algoritmalar", konu="Son Tekrar (33 dk -> 30 dk inmeli)", sure_dk=33, odak="Konu Tekrarı"),
+                    HamCalismaBloku(ders="Algoritmalar", konu="Sınav Günü Fazladan 2. Blok", sure_dk=25, odak="Soru Çözümü"),
                 ],
                 gunun_ipucu="İpucu 1",
             ),
@@ -166,26 +186,60 @@ def test_cikti_son_kontrol_filtresi():
     )
 
     temiz = _plani_dogrula_ve_duzelt(
-        ham_plan=sahte_plan,
+        ham_plan=sahte_ham_plan,
         dersler=dersler,
         baslangic_iso=bugun.isoformat(),
         gunluk_saat=2.0,  # maks 120 dk
     )
 
-    assert [g.tarih for g in temiz.gunluk_plan] == [g1, g2]
-    assert len(temiz.gunluk_plan[0].calisma_bloklari) == 1, "Sınav gününde aynı dersten 30 dk üstü ikinci blok elenmeli!"
-    assert temiz.gunluk_plan[0].calisma_bloklari[0].sure_dk == 30, "33 dk sınav günü bloğu 30 dk'ya indirilmeli!"
-    g2_bloklar = temiz.gunluk_plan[1].calisma_bloklari
-    assert all(b.ders == "Veritabanı" for b in g2_bloklar), f"Bilinmeyen/yanlış ders geçti: {g2_bloklar}"
-    assert sum(b.sure_dk for b in g2_bloklar) <= 120
-    assert all(b.sure_dk <= 90 for g in temiz.gunluk_plan for b in g.calisma_bloklari)
-    print("  [OK] Uydurma ders ('Astroloji') elendi, ders adı normalize edildi, 90 dk ve günlük sınır korundu.")
+    for gun in temiz.gunluk_plan:
+        assert sum(b.sure_dk for b in gun.calisma_bloklari) <= 120
+        for b in gun.calisma_bloklari:
+            assert 15 <= b.sure_dk <= 90
+
+    g1_gun = next(g for g in temiz.gunluk_plan if g.tarih == g1)
+    alg_bloklar = [b for b in g1_gun.calisma_bloklari if b.ders == "Algoritmalar"]
+    assert len(alg_bloklar) == 1 and alg_bloklar[0].sure_dk == 30, "Sınav günü en fazla 30 dk tekrar kalmalı!"
+
+    tum_ders_adlari = {b.ders for g in temiz.gunluk_plan for b in g.calisma_bloklari}
+    assert "Astroloji" not in tum_ders_adlari
+    assert tum_ders_adlari == {"Algoritmalar", "Veritabanı", "İşletim Sistemleri"}, (
+        f"Eksik aktif ders tamamlanmadı: {tum_ders_adlari}"
+    )
+    print("  [OK] 95 dk ham blok 90 dk'ya kırpıldı, uydurma ders elendi ve unutulan 'İşletim Sistemleri' tamamlandı.")
+
+    # 2.2 Bugün zaten 180 dk çalışılmışsa, 4 saatlik (240 dk) günde bugüne en fazla 60 dk eklenmeli (O16)
+    bugun_plan = HamCalismaPlaniResponse(
+        toplam_kalan_gun=1,
+        genel_strateji="Bugün kalan kapasite testi",
+        gunluk_plan=[
+            HamGunlukPlan(
+                tarih=bugun.isoformat(),
+                calisma_bloklari=[
+                    HamCalismaBloku(ders="Veritabanı", konu="Bölüm 1", sure_dk=90, odak="Konu Anlatımı"),
+                    HamCalismaBloku(ders="Veritabanı", konu="Bölüm 2", sure_dk=60, odak="Soru Çözümü"),
+                ],
+                gunun_ipucu="Kalan kapasiteyi koru.",
+            )
+        ],
+    )
+    temiz_bugun = _plani_dogrula_ve_duzelt(
+        ham_plan=bugun_plan,
+        dersler=[DersGirdisi(ad="Veritabanı", sinav_tarihi=g2, zorluk=3)],
+        baslangic_iso=bugun.isoformat(),
+        gunluk_saat=4.0,  # 240 dk toplam
+        bugun_tamamlanan_dk=180,  # 60 dk boş kapasite kaldı
+    )
+    bugun_eklenen = sum(b.sure_dk for b in temiz_bugun.gunluk_plan[0].calisma_bloklari)
+    assert bugun_eklenen <= 60, f"Bugün kalan 60 dk kapasite aşıldı: {bugun_eklenen}"
+    print(f"  [OK] Bugün tamamlanan 180 dk düşüldü; kalan kapasiteye uygun ({bugun_eklenen} dk <= 60 dk) planlandı.")
 
 
-def test_mock_yeniden_dengele_ve_guvenli_hata():
-    print("\n=== 3. Mock Yeniden Dengeleme & Güvenli 500 Hata Testi (Offline — Açık #3, #5, #6) ===")
-    bugun = date.today()
+def test_api_rezervasyon_iade_ve_guvenlik():
+    print("\n=== 3. Atomik Kredi Rezervasyonu, Otomatik İade, Idempotency & Türkçe 400/Health (Offline) ===")
+    bugun = turkiye_bugun()
     g2 = (bugun + timedelta(days=2)).isoformat()
+    client = TestClient(backend_main.app)
 
     sahte_yanit = CalismaPlaniResponse(
         toplam_kalan_gun=1,
@@ -201,7 +255,7 @@ def test_mock_yeniden_dengele_ve_guvenli_hata():
         ],
     )
 
-    # 3.1 Mock Gemini ile plani_yeniden_dengele doğrulaması (internetsiz!)
+    # 3.1 Mock Gemini ile plani_yeniden_dengele doğrulaması
     istek = YenidenDengeleIstegi(
         baslik="Finaller (Dengelenmiş)",
         dersler=[DersGirdisi(ad="Algoritmalar", sinav_tarihi=g2, zorluk=5)],
@@ -214,18 +268,37 @@ def test_mock_yeniden_dengele_ve_guvenli_hata():
         assert sonuc.gunluk_plan[0].calisma_bloklari[0].ders == "Algoritmalar"
         print("  [OK] Mock Gemini ile plani_yeniden_dengele() akışı doğrulandı.")
 
-    # 3.2 Beklenmeyen 500 hatasında teknik detayın istemciye sızmadığını doğrula (Açık #5)
-    client = TestClient(backend_main.app)
+    # 3.2 /api/health iç model veya anahtar detaylarını sızdırmamalı (Q3)
+    health_resp = client.get("/api/health")
+    assert health_resp.status_code == 200
+    health_json = health_resp.json()
+    assert set(health_json.keys()) == {"durum", "hazir"}, f"Fazladan alan sızdı: {health_json}"
+    print("  [OK] /api/health yalnızca {'durum', 'hazir'} döndürdü; model/anahtar bilgisi gizli.")
+
+    # 3.3 Pydantic doğrulama hataları (örn. >12 ders) Türkçe HTTP 400 dönmeli (Q1)
+    cok_ders = [{"ad": f"Ders {i}", "sinav_tarihi": g2, "zorluk": 3} for i in range(1, 14)]
+    val_resp = client.post(
+        "/api/plan-olustur",
+        headers={"Authorization": "Bearer sahte-token"},
+        json={"dersler": cok_ders, "gunluk_saat": 3},
+    )
+    assert val_resp.status_code == 400
+    assert "en fazla 12 ders" in val_resp.json()["detail"].lower()
+    print("  [OK] İngilizce Pydantic hatası yerine Türkçe HTTP 400 mesajı döndü.")
+
+    # 3.4 Gemini 500 hatasında teknik detay gizlenmeli VE rezerve edilen kredi otomatik iade edilmeli (K1 & Açık #5)
     gizli_hata = "SECRET_DB_INTERNAL_PATH_/var/private/password123"
+    iade_mock = MagicMock()
     with (
         patch.object(backend_main, "kullaniciyi_dogrula", return_value={"id": "u1", "email": "a@b.com", "access_token": "tok"}),
-        patch.object(backend_main, "kredi_kontrol_et", return_value=5),
         patch.object(backend_main, "supabase_secret_hazir", return_value=True),
+        patch.object(backend_main, "kredi_rezerve_et", return_value={"durum": "rezerve_edildi", "anahtar": "u1:istek-1"}),
+        patch.object(backend_main, "kredi_iade_et", iade_mock),
         patch.object(backend_main, "plan_olustur", side_effect=ValueError(gizli_hata)),
     ):
         resp = client.post(
             "/api/plan-olustur",
-            headers={"Authorization": "Bearer sahte-token"},
+            headers={"Authorization": "Bearer sahte-token", "X-Idempotency-Key": "istek-anahtari-001"},
             json={
                 "dersler": [{"ad": "Algoritmalar", "sinav_tarihi": g2, "zorluk": 4}],
                 "gunluk_saat": 3,
@@ -234,10 +307,35 @@ def test_mock_yeniden_dengele_ve_guvenli_hata():
         assert resp.status_code == 500
         detay = resp.json().get("detail", "")
         assert gizli_hata not in detay, f"Teknik hata metni istemciye sızdı: {detay}"
-        assert "beklenmeyen bir sunucu hatası" in detay.lower()
-        print("  [OK] 500 hatasında ham istisna metni gizlendi, sade Türkçe mesaj döndü.")
+        assert "kredin iade edildi" in detay.lower()
+        iade_mock.assert_called_once_with("u1", "u1:istek-1")
+        print("  [OK] Gemini hatasında kredi_iade_et() otomatik çağrıldı ve teknik istisna metni gizlendi.")
 
-    # 3.3 Başarılı yanıtta görev UUID id'leri tek seferde dönmeli (Bulgu #2)
+    # 3.5 Eşzamanlı ikinci istek (429) Gemini'yi hiç tetiklemeden engellenmeli (K1)
+    gemini_mock = MagicMock()
+    with (
+        patch.object(backend_main, "kullaniciyi_dogrula", return_value={"id": "u1", "email": "a@b.com", "access_token": "tok"}),
+        patch.object(backend_main, "supabase_secret_hazir", return_value=True),
+        patch.object(
+            backend_main,
+            "kredi_rezerve_et",
+            side_effect=HTTPException(status_code=429, detail="Şu anda zaten hazırlanan bir planın var."),
+        ),
+        patch.object(backend_main, "plan_olustur", gemini_mock),
+    ):
+        resp_kilit = client.post(
+            "/api/plan-olustur",
+            headers={"Authorization": "Bearer sahte-token"},
+            json={
+                "dersler": [{"ad": "Algoritmalar", "sinav_tarihi": g2, "zorluk": 4}],
+                "gunluk_saat": 3,
+            },
+        )
+        assert resp_kilit.status_code == 429
+        gemini_mock.assert_not_called()
+        print("  [OK] Eşzamanlı paralel istek (HTTP 429) Gemini çalışmadan veritabanı kilidiyle durduruldu.")
+
+    # 3.6 Başarılı kayıt + aynı X-Idempotency-Key tekrarında önbellekten kredi düşmeden dönmeli (O4)
     tam_kayit_yaniti = PlanApiYaniti(
         id="plan-uuid-1",
         plan_id="plan-uuid-1",
@@ -267,14 +365,14 @@ def test_mock_yeniden_dengele_ve_guvenli_hata():
     )
     with (
         patch.object(backend_main, "kullaniciyi_dogrula", return_value={"id": "u1", "email": "a@b.com", "access_token": "tok"}),
-        patch.object(backend_main, "kredi_kontrol_et", return_value=10),
         patch.object(backend_main, "supabase_secret_hazir", return_value=True),
+        patch.object(backend_main, "kredi_rezerve_et", return_value={"durum": "rezerve_edildi", "anahtar": "u1:idem-1"}),
         patch.object(backend_main, "plan_olustur", return_value=sahte_yanit),
-        patch.object(backend_main, "plani_kaydet_ve_kredi_dus", return_value=tam_kayit_yaniti),
+        patch.object(backend_main, "rezerve_plani_kaydet", return_value=tam_kayit_yaniti),
     ):
         resp_ok = client.post(
             "/api/plan-olustur",
-            headers={"Authorization": "Bearer sahte-token"},
+            headers={"Authorization": "Bearer sahte-token", "X-Idempotency-Key": "idem-key-0001"},
             json={
                 "baslik": "Finaller",
                 "dersler": [{"ad": "Algoritmalar", "sinav_tarihi": g2, "zorluk": 4}],
@@ -285,7 +383,27 @@ def test_mock_yeniden_dengele_ve_guvenli_hata():
         govde = resp_ok.json()
         assert govde["id"] == "plan-uuid-1"
         assert govde["gunluk_plan"][0]["calisma_bloklari"][0]["id"] == "gorev-uuid-1"
-        print("  [OK] Tek API yanıtında kayıtlı plan ve görev UUID'leri doğrudan döndürüldü.")
+
+    gemini_tekrar_mock = MagicMock()
+    with (
+        patch.object(backend_main, "kullaniciyi_dogrula", return_value={"id": "u1", "email": "a@b.com", "access_token": "tok"}),
+        patch.object(backend_main, "supabase_secret_hazir", return_value=True),
+        patch.object(backend_main, "kredi_rezerve_et", return_value={"durum": "tekrar_yanit", "yanit": tam_kayit_yaniti}),
+        patch.object(backend_main, "plan_olustur", gemini_tekrar_mock),
+    ):
+        resp_idem = client.post(
+            "/api/plan-olustur",
+            headers={"Authorization": "Bearer sahte-token", "X-Idempotency-Key": "idem-key-0001"},
+            json={
+                "baslik": "Finaller",
+                "dersler": [{"ad": "Algoritmalar", "sinav_tarihi": g2, "zorluk": 4}],
+                "gunluk_saat": 3,
+            },
+        )
+        assert resp_idem.status_code == 200
+        assert resp_idem.json()["id"] == "plan-uuid-1"
+        gemini_tekrar_mock.assert_not_called()
+        print("  [OK] Tek API yanıtında UUID'ler döndü; aynı X-Idempotency-Key tekrarında Gemini çağrılmadan önbellek döndü.")
 
 
 def test_canli_3_yakin_sinav_ve_yeniden_dengele():
@@ -347,7 +465,7 @@ if __name__ == "__main__":
 
     test_girdi_korumalari()
     test_cikti_son_kontrol_filtresi()
-    test_mock_yeniden_dengele_ve_guvenli_hata()
+    test_api_rezervasyon_iade_ve_guvenlik()
 
     if args.live:
         test_canli_3_yakin_sinav_ve_yeniden_dengele()

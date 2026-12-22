@@ -19,7 +19,7 @@ const KISA_MOLA_SECENEKLERI = [5, 10, 15]
 const UZUN_MOLA_SECENEKLERI = [15, 20, 30]
 const ARALIK_SECENEKLERI = [2, 3, 4, 5]
 
-function AyarAnahtari({ etiket, aciklama, aktif, onDegistir }) {
+function AyarAnahtari({ etiket, ariaEtiketi, aciklama, aktif, onDegistir }) {
   return (
     <div className="flex items-center justify-between gap-3 py-2.5">
       <div className="min-w-0">
@@ -36,6 +36,7 @@ function AyarAnahtari({ etiket, aciklama, aktif, onDegistir }) {
       <button
         type="button"
         role="switch"
+        aria-label={ariaEtiketi || (typeof etiket === 'string' ? etiket : 'Ayar anahtarı')}
         aria-checked={aktif}
         onClick={() => onDegistir(!aktif)}
         className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition"
@@ -311,6 +312,7 @@ export default function AyarlarSekmesi({
             </div>
             <input
               type="range"
+              aria-label="Odak süresi (dakika)"
               min="10"
               max="60"
               step="5"
@@ -400,6 +402,7 @@ export default function AyarlarSekmesi({
           <div className="divide-y border-t pt-2" style={{ borderColor: 'var(--line)' }}>
             <div style={{ borderColor: 'var(--line)' }}>
               <AyarAnahtari
+                ariaEtiketi="Süre bitiş zili"
                 etiket={
                   <span className="inline-flex items-center gap-2">
                     {pomoAyarlari.sesAcik ? (

@@ -20,6 +20,13 @@ function translateAuthError(message) {
   if (lower.includes('rate limit')) {
     return 'Çok fazla deneme yapıldı. Lütfen birkaç dakika sonra tekrar dene.'
   }
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed')
+  ) {
+    return 'İnternet bağlantısı koptu veya sunucuya ulaşılamadı. Lütfen bağlantını kontrol edip tekrar dene.'
+  }
   return message || 'İşlem sırasında beklenmeyen bir hata oluştu.'
 }
 
@@ -52,9 +59,15 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
         })
         if (error) throw error
 
-        if (!data.session) {
+        if (Array.isArray(data?.user?.identities) && data.user.identities.length === 0) {
           setBilgi(
-            'Kayıt başarılı! E-posta kutuna gelen doğrulama linkine tıkladıktan sonra giriş yapabilirsin.'
+            'Bu e-posta adresiyle zaten bir hesap kayıtlı olabilir. Hesabın varsa Giriş Yap sekmesini dene; yeni kayıt olduysan e-posta kutunu kontrol et.'
+          )
+          setMod('giris')
+          setPassword('')
+        } else if (!data.session) {
+          setBilgi(
+            'Kayıt isteği alındı! E-posta kutuna gelen doğrulama bağlantısına tıkladıktan sonra giriş yapabilirsin (zaten hesabın varsa doğrudan Giriş Yap sekmesini kullan).'
           )
           setMod('giris')
           setPassword('')
@@ -272,13 +285,21 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
             </div>
 
             {hata && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium text-rose-500">
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-medium"
+                style={{ color: 'var(--alert-rose-text)' }}
+              >
                 {hata}
               </div>
             )}
 
             {bilgi && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-emerald-500">
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium"
+                style={{ color: 'var(--alert-emerald-text)' }}
+              >
                 {bilgi}
               </div>
             )}

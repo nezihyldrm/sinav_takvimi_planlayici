@@ -1,21 +1,24 @@
 @import "tailwindcss";
 
 :root {
-  --c1: #7c6ff6;
-  --c2: #2bb8c9;
-  --c3: #e0749c;
-  --c4: #eab308;
-  --c5: #38bdf8;
+  --c1: #6858e8;
+  --c2: #1594a3;
+  --c3: #cc5282;
+  --c4: #c27803;
+  --c5: #1d7ed8;
 
   --bg: #eef1fa;
   --dock-bg: #eef1fa;
-  --surface: rgba(255, 255, 255, 0.78);
+  --surface: rgba(255, 255, 255, 0.82);
   --surface-solid: #ffffff;
-  --surface-subtle: rgba(25, 32, 56, 0.04);
+  --surface-subtle: rgba(25, 32, 56, 0.045);
   --text: #131726;
-  --muted: #616982;
-  --line: rgba(25, 32, 56, 0.095);
+  --muted: #525a72;
+  --line: rgba(25, 32, 56, 0.11);
   --card-shadow: 0 10px 34px -20px rgba(28, 34, 74, 0.22);
+  --alert-amber-text: #92400e;
+  --alert-rose-text: #be123c;
+  --alert-emerald-text: #065f46;
 }
 
 :root.dark {
@@ -25,9 +28,12 @@
   --surface-solid: #131826;
   --surface-subtle: rgba(255, 255, 255, 0.038);
   --text: #ebeefa;
-  --muted: #8d95b0;
-  --line: rgba(255, 255, 255, 0.088);
+  --muted: #929ab6;
+  --line: rgba(255, 255, 255, 0.092);
   --card-shadow: 0 18px 44px -26px rgba(0, 0, 0, 0.68);
+  --alert-amber-text: #fcd34d;
+  --alert-rose-text: #fda4af;
+  --alert-emerald-text: #6ee7b7;
 }
 
 html,
@@ -45,28 +51,6 @@ html.dark body {
   background-color: #090c15;
 }
 
-.font-mono-num {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-/* iPhone çentik / alt çubuk güvenli boşlukları */
-.pb-safe-nav {
-  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
-}
-
-.au-bottom-dock {
-  background-color: #eef1fa;
-  border-top: 1px solid var(--line);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-html.dark .au-bottom-dock {
-  background-color: #090c15;
-}
-
-/* iOS Safari'de input odaklanınca sayfanın otomatik yakınlaşmasını (zoom) engelle
-   ve tarih/saat alanlarının karttan taşmasını önle */
 input[type='date'],
 input[type='time'] {
   min-width: 0;
@@ -81,70 +65,199 @@ input[type='time'] {
   }
 }
 
-/* Aurora v2 arka plan yumuşak ışık küreleri
-   (iOS Safari üst/alt bar renk örnekleyicisi için opak arka plan zorunlu) */
-.au-ambient {
-  position: fixed;
-  inset: 0;
-  background-color: #eef1fa;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 0;
-}
+@layer components {
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
 
-html.dark .au-ambient {
-  background-color: #090c15;
-}
+  /* iPhone çentik / alt ve yan güvenli boşluklar */
+  .pb-safe-nav {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
 
-.au-ambient .orb {
-  position: absolute;
-  width: 560px;
-  height: 560px;
-  border-radius: 9999px;
-  filter: blur(115px);
-  animation: auDrift 38s ease-in-out infinite alternate;
-}
+  .au-bottom-dock {
+    background-color: #eef1fa;
+    border-top: 1px solid var(--line);
+    padding-left: max(0.25rem, env(safe-area-inset-left, 0px));
+    padding-right: max(0.25rem, env(safe-area-inset-right, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
 
-.au-ambient .orb-1 {
-  background: var(--c1);
-  top: -230px;
-  left: -130px;
-  opacity: 0.24;
-}
+  html.dark .au-bottom-dock {
+    background-color: #090c15;
+  }
 
-.au-ambient .orb-2 {
-  background: var(--c2);
-  top: -170px;
-  right: -210px;
-  opacity: 0.19;
-  animation-delay: -14s;
-}
+  .au-toast-offset {
+    bottom: calc(4.85rem + env(safe-area-inset-bottom, 0px));
+  }
 
-.au-ambient .orb-3 {
-  background: var(--c3);
-  bottom: -320px;
-  left: 28%;
-  opacity: 0.11;
-  animation-delay: -24s;
-}
+  @media (min-width: 768px) {
+    .au-toast-offset {
+      bottom: 1.5rem;
+    }
+  }
 
-:root.dark .au-ambient .orb-1 {
-  opacity: 0.2;
-}
+  /* Aurora v2 arka plan yumuşak ışık küreleri */
+  .au-ambient {
+    position: fixed;
+    inset: 0;
+    background-color: #eef1fa;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+  }
 
-:root.dark .au-ambient .orb-2 {
-  opacity: 0.15;
-}
+  html.dark .au-ambient {
+    background-color: #090c15;
+  }
 
-:root.dark .au-ambient .orb-3 {
-  opacity: 0.085;
-}
-
-@media (max-width: 640px) {
   .au-ambient .orb {
-    width: 340px;
-    height: 340px;
-    filter: blur(90px);
+    position: absolute;
+    width: 560px;
+    height: 560px;
+    border-radius: 9999px;
+    filter: blur(115px);
+    animation: auDrift 38s ease-in-out infinite alternate;
+  }
+
+  .au-ambient .orb-1 {
+    background: var(--c1);
+    top: -230px;
+    left: -130px;
+    opacity: 0.22;
+  }
+
+  .au-ambient .orb-2 {
+    background: var(--c2);
+    top: -170px;
+    right: -210px;
+    opacity: 0.17;
+    animation-delay: -14s;
+  }
+
+  .au-ambient .orb-3 {
+    background: var(--c3);
+    bottom: -320px;
+    left: 28%;
+    opacity: 0.1;
+    animation-delay: -24s;
+  }
+
+  :root.dark .au-ambient .orb-1 {
+    opacity: 0.2;
+  }
+
+  :root.dark .au-ambient .orb-2 {
+    opacity: 0.15;
+  }
+
+  :root.dark .au-ambient .orb-3 {
+    opacity: 0.085;
+  }
+
+  @media (max-width: 640px) {
+    .au-ambient .orb {
+      width: 340px;
+      height: 340px;
+      filter: blur(90px);
+    }
+  }
+
+  /* Aurora v2 cam kartlar (overflow-y-auto modalları ezmemesi için overflow: hidden YOK) */
+  .au-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: var(--card-shadow);
+    backdrop-filter: blur(22px) saturate(145%);
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+  }
+
+  .au-shine {
+    position: relative;
+  }
+
+  .au-shine::before {
+    content: '';
+    position: absolute;
+    left: 12%;
+    right: 12%;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--c1) 52%, transparent),
+      color-mix(in srgb, var(--c2) 40%, transparent),
+      transparent
+    );
+    pointer-events: none;
+  }
+
+  .au-grad-text {
+    background: linear-gradient(125deg, var(--c1) 10%, var(--c2) 95%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .au-grad-bar {
+    background: linear-gradient(90deg, var(--c1), var(--c2));
+  }
+
+  /* WCAG AA >= 4.5:1 beyaz metin kontrastını tüm paletlerde sağlayan ana düğme */
+  .au-btn-primary {
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--c1) 76%, #0f172a),
+      color-mix(in srgb, var(--c2) 70%, #0f172a)
+    );
+    color: #ffffff;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.18);
+    border: 1px solid transparent;
+    box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--c1) 68%, transparent);
+    transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.2s ease;
+  }
+
+  .au-btn-primary:hover:not(:disabled) {
+    opacity: 0.94;
+  }
+
+  .au-btn-primary:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .au-input {
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    color: var(--text);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .au-input::placeholder {
+    color: color-mix(in srgb, var(--muted) 78%, transparent);
+  }
+
+  .au-input:focus {
+    outline: none;
+    border-color: var(--c1);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--c1) 22%, transparent);
+  }
+
+  .au-dot-live {
+    animation: auPulseDot 1.4s ease-in-out infinite;
+  }
+
+  .au-blink {
+    animation: auBlink 1s ease-in-out infinite;
+  }
+
+  input[type='range'].au-range {
+    accent-color: var(--c1);
   }
 }
 
@@ -157,92 +270,10 @@ html.dark .au-ambient {
   }
 }
 
-/* Aurora v2 cam kartlar ve üst kenar ince ışık yansıması */
-.au-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  box-shadow: var(--card-shadow);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
-}
-
-.au-shine {
-  position: relative;
-  overflow: hidden;
-}
-
-.au-shine::before {
-  content: '';
-  position: absolute;
-  left: 12%;
-  right: 12%;
-  top: 0;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--c1) 52%, transparent),
-    color-mix(in srgb, var(--c2) 40%, transparent),
-    transparent
-  );
-  pointer-events: none;
-}
-
-/* İki tonlu Aurora gradyan metin ve butonlar */
-.au-grad-text {
-  background: linear-gradient(125deg, var(--c1) 10%, var(--c2) 95%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.au-grad-bar {
-  background: linear-gradient(90deg, var(--c1), var(--c2));
-}
-
-.au-btn-primary {
-  background: linear-gradient(135deg, var(--c1), color-mix(in srgb, var(--c1) 62%, var(--c2)));
-  color: #ffffff;
-  border: 1px solid transparent;
-  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--c1) 68%, transparent);
-  transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.2s ease;
-}
-
-.au-btn-primary:hover:not(:disabled) {
-  opacity: 0.94;
-}
-
-.au-btn-primary:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.au-input {
-  background: var(--surface-subtle);
-  border: 1px solid var(--line);
-  color: var(--text);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.au-input::placeholder {
-  color: color-mix(in srgb, var(--muted) 75%, transparent);
-}
-
-.au-input:focus {
-  outline: none;
-  border-color: var(--c1);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c1) 22%, transparent);
-}
-
-/* Pomodoro canlı nabız animasyonları */
 @keyframes auPulseDot {
   50% {
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--cd, var(--c1)) 28%, transparent);
   }
-}
-
-.au-dot-live {
-  animation: auPulseDot 1.4s ease-in-out infinite;
 }
 
 @keyframes auBlink {
@@ -251,10 +282,10 @@ html.dark .au-ambient {
   }
 }
 
-.au-blink {
-  animation: auBlink 1s ease-in-out infinite;
-}
-
-input[type='range'].au-range {
-  accent-color: var(--c1);
+@media (prefers-reduced-motion: reduce) {
+  .au-ambient .orb,
+  .au-dot-live,
+  .au-blink {
+    animation: none !important;
+  }
 }

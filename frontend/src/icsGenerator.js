@@ -107,9 +107,12 @@ export function icsIcerigiOlustur(plan, secenekler = {}) {
     bildirimDk = 15,
   } = secenekler
 
-  const [saatStr = '19', dakikaStr = '00'] = baslangicSaati.split(':')
-  const basSaat = Number(saatStr) || 19
-  const basDakika = Number(dakikaStr) || 0
+  const [saatStr = '19', dakikaStr = '00'] = String(baslangicSaati || '19:00').split(':')
+  const hamSaat = Number(saatStr)
+  const hamDakika = Number(dakikaStr)
+  const basSaat = Number.isInteger(hamSaat) && hamSaat >= 0 && hamSaat <= 23 ? hamSaat : 19
+  const basDakika =
+    Number.isInteger(hamDakika) && hamDakika >= 0 && hamDakika <= 59 ? hamDakika : 0
   const damga = utcDamgasiFormatla(new Date())
   const takvimBasligi = plan?.baslik || 'Sınav Çalışma Planı'
 
@@ -153,7 +156,11 @@ export function icsIcerigiOlustur(plan, secenekler = {}) {
         aciklamaParcalari.push(`Günün İpucu: ${gun.gunun_ipucu}`)
       }
 
-      const uid = `${gun.tarih}-${index}-${plan?.id || 'local'}@sinavplanlayici.app`
+      const seansAnahtari = seans.id || `${gun.tarih}-${index}`
+      const parcaEki = seans.seansEtiketi
+        ? `-s${seans.seansEtiketi.replace('/', '-')}`
+        : ''
+      const uid = `${seansAnahtari}${parcaEki}-${plan?.id || 'local'}@sinavplanlayici.app`
 
       satirlar.push(
         'BEGIN:VEVENT',

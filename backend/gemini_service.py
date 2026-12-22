@@ -11,6 +11,7 @@ from schemas import (
     CalismaPlaniResponse,
     DersGirdisi,
     GunlukPlan,
+    HamCalismaPlaniResponse,
     PlanKuralHatasi,
     PlanOlusturIstegi,
     YenidenDengeleIstegi,
@@ -28,46 +29,58 @@ DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Ana model yoğunluk (503) veya kota (429) hatası verirse sırayla denenecek yedek modeller
 YEDEK_MODELLER = ["gemini-3.1-flash-lite", "gemini-3.5-flash"]
 
-# Tek bir isteğin en fazla ne kadar bekleyeceği (milisaniye). Takvim üretimi uzun sürebilir.
-ISTEK_ZAMAN_ASIMI_MS = 60_000
+# Tek bir Gemini çağrısı zaman aşımı (32 sn) ve tüm yedek denemeler için toplam süre bütçesi (85 sn < Vercel 120 sn)
+ISTEK_ZAMAN_ASIMI_MS = 32_000
+TOPLAM_SURE_BUTCESI_SN = 85.0
 
-# Geçici sayılan (tekrar denemeye değer) HTTP hata kodları
 GECICI_HATA_KODLARI = {429, 500, 503, 504}
+
+ROMA_RAKAMLARI = {
+    "i": "1",
+    "ı": "1",
+    "ii": "2",
+    "ıı": "2",
+    "iii": "3",
+    "ııı": "3",
+    "iv": "4",
+    "ıv": "4",
+}
 
 SYSTEM_PROMPT = """
 Sen üniversite ve lise öğrencileri için çalışan uzman bir Sınav Takvimi Planlayıcısı ve akademik koçsun.
 
 Görevin:
 Öğrencinin ders listesini, sınav tarihlerini, 1-5 arası zorluk derecelerini ve günlük ayırabileceği maksimum saati analiz ederek
-gerçekçi, Pomodoro uyumlu (25, 45, 50, 60, 75 veya 90 dakikalık bloklar) ve aralıklı tekrar (spaced repetition) prensibine uygun
+gerçekçi, Pomodoro uyumlu (25, 30, 45, 50, 60, 75 veya 90 dakikalık bloklar) ve aralıklı tekrar (spaced repetition) prensibine uygun
 gün gün bir çalışma takvimi oluşturmaktır.
 
 Kesin Kurallar:
-1. Sınav tarihi daha yakın olan ve zorluk seviyesi yüksek (4-5) derslere erken günlerde açık ara öncelik ver. Zorluğu düşük (1-2) ve sınav tarihi daha geç olan kolay dersleri erken günlerde her güne koyarak çalışma süresini bölme; kolay dersleri ağırlıklı olarak önündeki zor sınavlar geçtikten sonraki günlere bırak.
+1. Sınav tarihi daha yakın olan ve zorluk seviyesi yüksek (4-5) derslere erken günlerde öncelik ver; ancak öğrencinin listesindeki HER aktif derse planlanan pencere içinde mutlaka en az bir çalışma bloğu ayır (hiçbir dersi tamamen dışarıda bırakma).
 2. Herhangi bir günün toplam çalışma süresi, öğrencinin belirttiği günlük maksimum saati ASLA aşmamalıdır.
 3. Öğrencinin zihinsel dinlenme payını korumak için tek bir çalışma bloğunu en fazla 90 dakika tut; uzun çalışmaları birden fazla bloğa böl.
 4. Sınav günü için o derse sadece hafif bir son tekrar bloğu (25-30 dk) koy veya bir gün öncesinde bitir.
 5. KESİN KURAL: Bir dersin sınav tarihi geçtikten sonraki günlere o dersi ASLA koyma! (Örn: sınavı 2026-12-22 olan ders, 2026-12-23 ve sonrasında kesinlikle yer alamaz.)
-6. Öğrenci spesifik alt konular vermediyse, dersin adına uygun mantıklı müfredat konuları öner.
-7. Her blok için çalışma odağını net yaz: "Konu Anlatımı", "Soru Çözümü", "Konu Tekrarı" veya "Çıkmış Soru / Deneme".
-8. Her gün için kısa, somut ve motive edici bir "gunun_ipucu" ekle.
-9. Tüm çıktıları Türkçe üret ve tarihleri mutlaka YYYY-AA-GG formatında kronolojik sırayla ver.
-10. Eğer sınavlara 14 günden fazla varsa, en kritik ve öncelikli ilk 14 günü detaylı planla.
+6. Öğrencinin ders adını birebir verilen listedeki şekliyle yaz; listede olmayan ders uydurma.
+7. Öğrenci spesifik alt konular vermediyse, dersin adına uygun mantıklı müfredat konuları öner.
+8. Her blok için çalışma odağını net yaz: "Konu Anlatımı", "Soru Çözümü", "Konu Tekrarı" veya "Çıkmış Soru / Deneme".
+9. Her gün için kısa, somut ve motive edici bir "gunun_ipucu" ekle.
+10. Tüm çıktıları Türkçe üret ve tarihleri mutlaka YYYY-AA-GG formatında kronolojik sırayla ver.
+11. Eğer sınavlara 14 günden fazla varsa, en kritik ve öncelikli ilk 14 günü detaylı planla.
 """.strip()
 
 
-def _get_client() -> genai.Client:
+def _get_client(timeout_ms: int = ISTEK_ZAMAN_ASIMI_MS) -> genai.Client:
     """GEMINI_API_KEY kontrolü yapar ve Gemini istemcisini döndürür."""
     if ENV_DOSYASI.exists():
         load_dotenv(ENV_DOSYASI, override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or api_key == "BURAYA_API_ANAHTARINI_YAPISTIR":
         raise PlanKuralHatasi(
-            "GEMINI_API_KEY ayarlanmamış. Lütfen backend/ayarlar.env dosyasına Google AI Studio'dan aldığın anahtarı ekle."
+            "GEMINI_API_KEY ayarlanmamış. Sunucu yapılandırmasını kontrol et."
         )
     return genai.Client(
         api_key=api_key,
-        http_options=types.HttpOptions(timeout=ISTEK_ZAMAN_ASIMI_MS),
+        http_options=types.HttpOptions(timeout=timeout_ms),
     )
 
 
@@ -81,11 +94,21 @@ def _format_dersler(dersler: list[DersGirdisi]) -> str:
     return "\n".join(satirlar)
 
 
-def _son_rakam_eki(metin: str) -> str | None:
-    parcalar = metin.split()
-    if parcalar and parcalar[-1].isdigit():
-        return parcalar[-1]
-    return None
+def _ders_taban_ve_numara(metin: str) -> tuple[str, str | None]:
+    """Ders adını numarasız taban metin ve normalize ders numarası ('1', '2', ...) olarak ayırır."""
+    parcalar = [p.strip(".-:") for p in metin.replace("(", " ").replace(")", " ").split()]
+    parcalar = [p for p in parcalar if p]
+    numaralar: list[str] = []
+    kelimeler: list[str] = []
+    for p in parcalar:
+        if p.isdigit():
+            numaralar.append(p)
+        elif p in ROMA_RAKAMLARI:
+            numaralar.append(ROMA_RAKAMLARI[p])
+        else:
+            kelimeler.append(p)
+    numara = "-".join(numaralar) if numaralar else None
+    return " ".join(kelimeler), numara
 
 
 def _ders_eslestir(
@@ -94,9 +117,11 @@ def _ders_eslestir(
 ) -> tuple[str, date] | None:
     """
     Modelin döndürdüğü ders adını öğrencinin gerçek ders listesiyle güvenli şekilde eşleştirir:
-    1. Önce birebir (normalize) eşleşmeye bakar.
-    2. Kısmi eşleşmede uzun ders adlarını önce dener, 4 karakterden kısa isimlerde kısmi eşleşme yapmaz
-       ve 'Fizik 1' ile 'Fizik 2' gibi numaralı derslerin birbirine karışmasını engeller.
+    1. Birebir (normalize) eşleşme varsa doğrudan döndürür.
+    2. Numara/Romen rakamı eklerinin ('Fizik' vs 'Fizik 1', 'Matematik 2' vs 'Matematik',
+       'Fizik I' vs 'Fizik II') birebir aynı olmasını şart koşar.
+    3. Kısmi alt-dizge eşleşmesinde 4 karakterden kısa taban isimleri reddeder ve
+       birden fazla bağımsız ders eşleşirse belirsizliği reddeder.
     """
     norm = _turkce_kucuk(blok_ders_adi)
     if not norm:
@@ -104,37 +129,185 @@ def _ders_eslestir(
     if norm in ders_haritasi:
         return ders_haritasi[norm]
 
-    if len(norm) < 4:
+    norm_taban, norm_no = _ders_taban_ve_numara(norm)
+    if not norm_taban:
         return None
 
-    norm_no = _son_rakam_eki(norm)
     sirali_adaylar = sorted(
         ders_haritasi.items(), key=lambda item: len(item[0]), reverse=True
     )
+
+    eslesenler: list[tuple[str, tuple[str, date]]] = []
     for anahtar, bilgi in sirali_adaylar:
-        if len(anahtar) < 4:
+        anahtar_taban, anahtar_no = _ders_taban_ve_numara(anahtar)
+        if not anahtar_taban:
             continue
-        anahtar_no = _son_rakam_eki(anahtar)
-        if norm_no and anahtar_no and norm_no != anahtar_no:
+        # Numaralı ve numarasız derslerin ('Fizik' <-> 'Fizik 1', 'Matematik 2' <-> 'Matematik') karışmasını engelle
+        if norm_no != anahtar_no:
             continue
-        if anahtar in norm or norm in anahtar:
-            return bilgi
+        if norm_taban == anahtar_taban:
+            eslesenler.append((anahtar_taban, bilgi))
+            continue
+        if len(norm_taban) < 4 or len(anahtar_taban) < 4:
+            continue
+        if anahtar_taban in norm_taban or norm_taban in anahtar_taban:
+            eslesenler.append((anahtar_taban, bilgi))
+
+    if not eslesenler:
+        return None
+    if len(eslesenler) == 1:
+        return eslesenler[0][1]
+
+    # En uzun eşleşen ders tabanı diğer tüm adayları kapsıyorsa (örn. 'Organik Kimya' > 'Kimya') belirsizlik yoktur
+    en_uzun_taban, en_uzun_bilgi = eslesenler[0]
+    if all(diger_taban in en_uzun_taban for diger_taban, _ in eslesenler[1:]):
+        return en_uzun_bilgi
+
     return None
 
 
+def _eksik_dersleri_tamamla(
+    temiz_gunler: list[GunlukPlan],
+    dersler: list[DersGirdisi],
+    baslangic_dt: date,
+    ust_sinir_dt: date,
+    maks_gunluk_dk: int,
+    bugun_tamamlanan_dk: int,
+) -> list[GunlukPlan]:
+    """
+    Planlanan tarih penceresi içinde sınavı olan (veya tüm aktif derslerden)
+    hiç çalışma bloğu alamamış bir ders kalmışsa güvenli şekilde en az 1 blok ekler.
+    """
+    mevcut_dersler = {
+        _turkce_kucuk(b.ders)
+        for g in temiz_gunler
+        for b in g.calisma_bloklari
+    }
+
+    eksik_dersler = [
+        d
+        for d in sorted(dersler, key=lambda x: x.sinav_tarihi)
+        if _turkce_kucuk(d.ad) not in mevcut_dersler
+        and date.fromisoformat(d.sinav_tarihi) >= baslangic_dt
+    ]
+    if not eksik_dersler:
+        return temiz_gunler
+
+    gun_haritasi = {date.fromisoformat(g.tarih): g for g in temiz_gunler}
+
+    for ders in eksik_dersler:
+        sinav_dt = date.fromisoformat(ders.sinav_tarihi)
+        son_uygun_dt = min(sinav_dt, ust_sinir_dt)
+        if son_uygun_dt < baslangic_dt:
+            continue
+
+        konu_adi = (
+            ders.konular.split(",")[0].strip()
+            if ders.konular.strip()
+            else "Temel Konular ve Soru Çözümü"
+        )
+        eklendi = False
+
+        # 1. Mevcut günlerde boş kapasite varsa oraya ekle
+        for aday_dt in sorted(gun_haritasi.keys()):
+            if aday_dt < baslangic_dt or aday_dt > son_uygun_dt:
+                continue
+            gun = gun_haritasi[aday_dt]
+            gun_tavan = (
+                max(0, maks_gunluk_dk - bugun_tamamlanan_dk)
+                if aday_dt == baslangic_dt
+                else maks_gunluk_dk
+            )
+            mevcut_toplam = sum(b.sure_dk for b in gun.calisma_bloklari)
+            bos_dk = gun_tavan - mevcut_toplam
+            hedef_dk = min(30, bos_dk)
+            if aday_dt == sinav_dt:
+                hedef_dk = min(hedef_dk, 30)
+            if hedef_dk >= 15:
+                gun.calisma_bloklari.append(
+                    CalismaBloku(
+                        ders=ders.ad,
+                        konu=konu_adi,
+                        sure_dk=hedef_dk,
+                        odak="Konu Tekrarı" if aday_dt == sinav_dt else "Konu Anlatımı",
+                    )
+                )
+                eklendi = True
+                break
+
+        if eklendi:
+            continue
+
+        # 2. Pencere içinde henüz kullanılmamış bir gün varsa yeni gün aç (maks 14 gün)
+        if len(gun_haritasi) < 14:
+            imlec = baslangic_dt
+            while imlec <= son_uygun_dt:
+                if imlec not in gun_haritasi:
+                    gun_tavan = (
+                        max(0, maks_gunluk_dk - bugun_tamamlanan_dk)
+                        if imlec == baslangic_dt
+                        else maks_gunluk_dk
+                    )
+                    hedef_dk = min(30, gun_tavan)
+                    if hedef_dk >= 15:
+                        gun_haritasi[imlec] = GunlukPlan(
+                            tarih=imlec.isoformat(),
+                            calisma_bloklari=[
+                                CalismaBloku(
+                                    ders=ders.ad,
+                                    konu=konu_adi,
+                                    sure_dk=hedef_dk,
+                                    odak="Konu Tekrarı" if imlec == sinav_dt else "Konu Anlatımı",
+                                )
+                            ],
+                            gunun_ipucu="Her derse düzenli temas etmek sınav haftası stresini azaltır.",
+                        )
+                        eklendi = True
+                        break
+                imlec += timedelta(days=1)
+
+        if eklendi:
+            continue
+
+        # 3. Tüm günler tam doluysa, uygun bir gündeki >= 45 dk bloktan 20 dk ayır
+        for aday_dt in sorted(gun_haritasi.keys()):
+            if aday_dt < baslangic_dt or aday_dt > son_uygun_dt:
+                continue
+            gun = gun_haritasi[aday_dt]
+            for b in gun.calisma_bloklari:
+                if b.sure_dk >= 45:
+                    b.sure_dk -= 20
+                    gun.calisma_bloklari.append(
+                        CalismaBloku(
+                            ders=ders.ad,
+                            konu=konu_adi,
+                            sure_dk=20,
+                            odak="Konu Tekrarı",
+                        )
+                    )
+                    eklendi = True
+                    break
+            if eklendi:
+                break
+
+    return [gun_haritasi[dt] for dt in sorted(gun_haritasi.keys())]
+
+
 def _plani_dogrula_ve_duzelt(
-    ham_plan: CalismaPlaniResponse,
+    ham_plan: HamCalismaPlaniResponse | CalismaPlaniResponse,
     dersler: list[DersGirdisi],
     baslangic_iso: str,
     gunluk_saat: float,
+    bugun_tamamlanan_dk: int = 0,
 ) -> CalismaPlaniResponse:
     """
     Model çıktısını deterministik Python kurallarıyla son kontrolden geçirir:
     1. Başlangıç tarihinden önceki veya son sınavdan sonraki günleri temizler.
     2. Öğrencinin ders listesinde olmayan uydurma/bilinmeyen ders bloklarını reddeder.
     3. Sınav tarihi geçmiş bir dersin sonraki günlere sızmasını %100 engeller.
-    4. Tekil blok süresini en fazla 90 dk, günlük toplam süreyi ise gunluk_saat ile sınırlar.
-    5. Günleri kronolojik olarak sıralar ve maksimum 14 gün sınırını korur.
+    4. Tekil blok süresini 15-90 dk aralığına kırpar; günlük toplam süreyi gunluk_saat ile sınırlar
+       (bugün zaten tamamlanmış süre varsa bugünün kalan kapasitesinden düşer).
+    5. Günleri kronolojik olarak sıralar, maksimum 14 gün sınırını ve ders kapsamını korur.
     """
     baslangic_dt = date.fromisoformat(baslangic_iso)
     ders_haritasi: dict[str, tuple[str, date]] = {
@@ -144,11 +317,14 @@ def _plani_dogrula_ve_duzelt(
     ust_sinir_dt = min(son_sinav_dt, baslangic_dt + timedelta(days=13))
     maks_gunluk_dk = int(round(gunluk_saat * 60))
 
-    # Aynı tarih mükerrer üretildiyse bloklarını birleştir
-    gun_havuzu: dict[date, GunlukPlan] = {}
+    # Aynı tarih mükerrer üretildiyse bloklarını birleştir (orijinal nesneyi bozmadan kopyala)
+    gun_havuzu: dict[date, tuple[list, str]] = {}
     for gun in ham_plan.gunluk_plan:
+        tarih_ham = (gun.tarih or "").strip()
+        if len(tarih_ham) != 10 or tarih_ham[4] != "-" or tarih_ham[7] != "-":
+            continue
         try:
-            gun_dt = date.fromisoformat(gun.tarih.strip())
+            gun_dt = date.fromisoformat(tarih_ham)
         except ValueError:
             continue
 
@@ -156,34 +332,36 @@ def _plani_dogrula_ve_duzelt(
             continue
 
         if gun_dt in gun_havuzu:
-            gun_havuzu[gun_dt].calisma_bloklari.extend(gun.calisma_bloklari)
+            gun_havuzu[gun_dt][0].extend(gun.calisma_bloklari)
         else:
-            gun_havuzu[gun_dt] = gun
+            gun_havuzu[gun_dt] = (list(gun.calisma_bloklari), gun.gunun_ipucu)
 
     temiz_gunler: list[GunlukPlan] = []
     for gun_dt in sorted(gun_havuzu.keys()):
-        gun = gun_havuzu[gun_dt]
-        kalan_dk = maks_gunluk_dk
+        ham_bloklar, ipucu = gun_havuzu[gun_dt]
+        kalan_dk = (
+            max(0, maks_gunluk_dk - max(0, int(bugun_tamamlanan_dk)))
+            if gun_dt == baslangic_dt
+            else maks_gunluk_dk
+        )
         sinav_gunu_ders_kalan_dk: dict[str, int] = {}
         gecerli_bloklar: list[CalismaBloku] = []
 
-        for blok in gun.calisma_bloklari:
+        for blok in ham_bloklar:
             eslesme = _ders_eslestir(blok.ders, ders_haritasi)
-            # Öğrencinin ders listesinde olmayan uydurma dersi kesinlikle reddet
             if eslesme is None:
                 continue
 
             kanonik_ders_adi, sinav_dt = eslesme
 
-            # Sınavı geçmiş dersi bu günden çıkar
             if gun_dt > sinav_dt:
                 continue
 
             if kalan_dk < 15:
                 break
 
-            # Tekil blok üst sınırı: en fazla 90 dk
-            hedef_sure = min(blok.sure_dk, 90)
+            # Tekil blok süresini 15-90 dk aralığına güvenle kırp
+            hedef_sure = max(15, min(int(blok.sure_dk), 90))
 
             # Sınav gününün kendisindeyse o derse toplamda en fazla 30 dk hafif tekrar ayrılabilir
             if gun_dt == sinav_dt:
@@ -204,9 +382,9 @@ def _plani_dogrula_ve_duzelt(
             gecerli_bloklar.append(
                 CalismaBloku(
                     ders=kanonik_ders_adi,
-                    konu=blok.konu,
+                    konu=(blok.konu or "Konu Çalışması").strip()[:450],
                     sure_dk=uygun_sure,
-                    odak=blok.odak,
+                    odak=(blok.odak or "Konu Çalışması").strip()[:95],
                 )
             )
             kalan_dk -= uygun_sure
@@ -216,33 +394,42 @@ def _plani_dogrula_ve_duzelt(
                 GunlukPlan(
                     tarih=gun_dt.isoformat(),
                     calisma_bloklari=gecerli_bloklar,
-                    gunun_ipucu=gun.gunun_ipucu,
+                    gunun_ipucu=(ipucu or "Kısa molalarla odaklanmayı sürdür.").strip()[:500],
                 )
             )
 
+    if temiz_gunler:
+        temiz_gunler = _eksik_dersleri_tamamla(
+            temiz_gunler=temiz_gunler,
+            dersler=dersler,
+            baslangic_dt=baslangic_dt,
+            ust_sinir_dt=ust_sinir_dt,
+            maks_gunluk_dk=maks_gunluk_dk,
+            bugun_tamamlanan_dk=bugun_tamamlanan_dk,
+        )
+
     if not temiz_gunler:
         raise PlanKuralHatasi(
-            "Girilen tarih aralığı için geçerli çalışma bloğu üretilemedi. Lütfen sınav tarihlerini kontrol et."
+            "Girilen tarih aralığı için geçerli çalışma bloğu üretilemedi. Lütfen sınav tarihlerini ve günlük süreyi kontrol et."
         )
 
     return CalismaPlaniResponse(
         toplam_kalan_gun=len(temiz_gunler),
-        genel_strateji=ham_plan.genel_strateji,
+        genel_strateji=(ham_plan.genel_strateji or "Öncelikli sınavlara odaklanan dengeli çalışma planı.").strip()[:3500],
         gunluk_plan=temiz_gunler,
     )
 
 
-def _takvim_uret(user_prompt: str) -> CalismaPlaniResponse:
+def _takvim_uret(user_prompt: str) -> HamCalismaPlaniResponse:
     """
     Gemini'den yapılandırılmış takvim ister.
-    - Model yoğunsa (503) veya kota dolduysa (429) aynı modeli 1 kez daha dener,
-    - Yine olmazsa sıradaki yedek modele geçer.
+    Toplam bekleme bütçesi 85 saniye ile sınırlıdır (Vercel 120 sn sınırının altında kalır).
     """
-    client = _get_client()
+    bitis_zamani = time.monotonic() + TOPLAM_SURE_BUTCESI_SN
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM_PROMPT,
         response_mime_type="application/json",
-        response_schema=CalismaPlaniResponse,
+        response_schema=HamCalismaPlaniResponse,
         temperature=0.3,
     )
 
@@ -251,22 +438,31 @@ def _takvim_uret(user_prompt: str) -> CalismaPlaniResponse:
 
     for model in denenecek_modeller:
         for deneme in range(2):
+            kalan_sn = bitis_zamani - time.monotonic()
+            if kalan_sn < 8.0:
+                break
+
+            istek_timeout_ms = int(min(ISTEK_ZAMAN_ASIMI_MS, kalan_sn * 1000))
+            client = _get_client(timeout_ms=istek_timeout_ms)
+
             try:
                 response = client.models.generate_content(
                     model=model, contents=user_prompt, config=config
                 )
                 if response.parsed is not None:
                     return response.parsed
-                return CalismaPlaniResponse.model_validate_json(response.text)
+                return HamCalismaPlaniResponse.model_validate_json(response.text)
 
             except errors.APIError as err:
                 son_hata = err
                 if err.code in GECICI_HATA_KODLARI:
                     print(f"[Gemini] {model} geçici hata ({err.code}), deneme {deneme + 1}/2")
-                    time.sleep(1.5 * (deneme + 1))
+                    uyku_sn = min(1.5 * (deneme + 1), max(0.0, bitis_zamani - time.monotonic() - 8.0))
+                    if uyku_sn > 0:
+                        time.sleep(uyku_sn)
                     continue
                 if err.code == 404:
-                    print(f"[Gemini] {model} bu anahtar için kullanılamıyor, sıradakine geçiliyor")
+                    print(f"[Gemini] {model} kullanılamıyor (404), sıradakine geçiliyor")
                     break
                 raise
 
@@ -276,8 +472,7 @@ def _takvim_uret(user_prompt: str) -> CalismaPlaniResponse:
                 break
 
     raise RuntimeError(
-        "Gemini sunucuları şu an çok yoğun, tüm modeller denendi. "
-        "Lütfen 1-2 dakika sonra tekrar dene."
+        "Yapay zekâ servisi şu an yoğun veya yanıt vermedi. Kredin düşülmedi; lütfen 1 dakika sonra tekrar dene."
     ) from son_hata
 
 
@@ -293,7 +488,7 @@ Dersler ve Sınav Tarihleri:
 {_format_dersler(istek.dersler)}
 
 Lütfen bu bilgilere göre {baslangic} tarihinden başlayarak sınavlara kadar dengeli bir günlük çalışma planı oluştur.
-Her dersin sınav tarihi geçtikten sonraki günlere o dersi kesinlikle koyma.
+Listedeki her derse mutlaka çalışma bloğu ayır ve her dersin sınav tarihi geçtikten sonraki günlere o dersi kesinlikle koyma.
 """.strip()
 
     ham_plan = _takvim_uret(user_prompt)
@@ -306,34 +501,62 @@ Her dersin sınav tarihi geçtikten sonraki günlere o dersi kesinlikle koyma.
 
 
 def plani_yeniden_dengele(istek: YenidenDengeleIstegi) -> CalismaPlaniResponse:
-    """Kaçırılan/yetişmeyen konuları kalan günlere akıllıca yeniden dağıtır."""
-    bugun = turkiye_bugun().isoformat()
+    """Kaçırılan/yetişmeyen konuları tamamlananları koruyarak kalan günlere yeniden dağıtır."""
+    bugun_dt = turkiye_bugun()
+    maks_gunluk_dk = int(round(istek.gunluk_saat * 60))
+    en_yakin_sinav_dt = min(date.fromisoformat(d.sinav_tarihi) for d in istek.dersler)
+
+    bugun_kalan_kapasite = max(0, maks_gunluk_dk - istek.bugun_tamamlanan_dk)
+    yarindan_basla = (
+        istek.baslangic_yarindan or bugun_kalan_kapasite < 15
+    ) and en_yakin_sinav_dt > bugun_dt
+
+    baslangic_dt = bugun_dt + timedelta(days=1) if yarindan_basla else bugun_dt
+    baslangic = baslangic_dt.isoformat()
+    etkin_bugun_tamamlanan = 0 if yarindan_basla else istek.bugun_tamamlanan_dk
+
     eksikler = (
         "\n".join(f"- {k}" for k in istek.tamamlanmayan_konular)
         if istek.tamamlanmayan_konular
-        else "- Belirtilen özel konu yok, genel telafi gerekli."
+        else "- Belirtilen özel konu yok, aktif dersler için dengeli telafi planı üret."
+    )
+    tamamlananlar = (
+        "\n".join(f"- {k}" for k in istek.tamamlanan_konular)
+        if istek.tamamlanan_konular
+        else "- Henüz tamamlanan blok yok."
+    )
+    bugun_notu = (
+        f"\nÖNEMLİ: Öğrenci bugün ({baslangic}) zaten {etkin_bugun_tamamlanan} dakika çalıştı. "
+        f"Bugün için toplam en fazla {max(0, maks_gunluk_dk - etkin_bugun_tamamlanan)} dakika ek çalışma koy!"
+        if etkin_bugun_tamamlanan > 0
+        else ""
     )
 
     user_prompt = f"""
-Bugünün Tarihi: {bugun}
-Günlük Maksimum Çalışma Süresi: {istek.gunluk_saat} saat ({int(istek.gunluk_saat * 60)} dakika)
+Plan Başlangıç Tarihi: {baslangic}
+Günlük Maksimum Çalışma Süresi: {istek.gunluk_saat} saat ({maks_gunluk_dk} dakika){bugun_notu}
 
 Mevcut Aktif Dersler ve Sınav Tarihleri:
 {_format_dersler(istek.dersler)}
 
 Öğrencinin Durumu / Notu: {istek.not_aciklama}
-Yetişmeyen / Telafi Edilmesi Gereken Bloklar:
+
+Daha Önce Tamamlanan Bloklar (Bunları Tekrar Planlama!):
+{tamamlananlar}
+
+Yetişmeyen / Kalan ve Yeni Plana Dağıtılması Gereken Bloklar:
 {eksikler}
 
-Lütfen öğrencinin moralini bozmadan, panik yaratmadan ve günlük saat sınırını aşmadan
-kalan günler için telafi odaklı YENİDEN DENGELENMİŞ bir çalışma planı üret.
-Her dersin sınav tarihi geçtikten sonraki günlere o dersi kesinlikle koyma.
+Lütfen tamamlanan konuları tekrar etmeden, kalan konuları {baslangic} tarihinden başlayarak sınavlara kadar
+günlük saat sınırını aşmadan dengeli şekilde yeniden dağıt.
+Listedeki her aktif derse yer ver ve sınav tarihi geçtikten sonraki günlere o dersi kesinlikle koyma.
 """.strip()
 
     ham_plan = _takvim_uret(user_prompt)
     return _plani_dogrula_ve_duzelt(
         ham_plan=ham_plan,
         dersler=istek.dersler,
-        baslangic_iso=bugun,
+        baslangic_iso=baslangic,
         gunluk_saat=istek.gunluk_saat,
+        bugun_tamamlanan_dk=etkin_bugun_tamamlanan,
     )
