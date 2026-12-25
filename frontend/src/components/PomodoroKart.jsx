@@ -4,6 +4,8 @@ import {
   pomodoroToplamHesapla,
   sureFormatla,
 } from '../pomodoroUtils'
+import { usePomoKalanSn } from '../pomoSayacMotoru'
+import { okunakliDersMetinRengi } from '../theme'
 
 export function PomodoroNoktalari({ toplam, tamamlanan, bitti, aktifCalisiyor, renk }) {
   return (
@@ -38,7 +40,6 @@ export default function PomodoroKart({
   dersRengi,
   asama,
   ayarlar,
-  kalanSn,
   toplamSn,
   calisiyor,
   tamamlananPomo,
@@ -49,6 +50,7 @@ export default function PomodoroKart({
   onYeniPlanAc,
   tumBloklarBitti,
 }) {
+  const kalanSn = usePomoKalanSn(toplamSn)
   const boyut = 186
   const cizgiKalinligi = 6
   const yaricap = (boyut - cizgiKalinligi) / 2 - 2
@@ -188,7 +190,7 @@ export default function PomodoroKart({
                 className="max-w-[130px] truncate rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--pc) 15%, transparent)',
-                  color: 'color-mix(in srgb, var(--pc) 75%, var(--text))',
+                  color: okunakliDersMetinRengi('var(--pc)'),
                 }}
               >
                 {aktifGorev.ders}

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from auth_service import (
     kredi_iade_et,
     kredi_rezerve_et,
+    kullanici_bugun_tamamlanan_dk_getir,
     kullaniciyi_dogrula,
     plan_gorev_ozeti_getir,
     rezerve_plani_kaydet,
@@ -215,17 +216,30 @@ def rebalance_plan(
     anahtar = rezervasyon["anahtar"]
     plan_uretildi = False
     try:
+        bugun_iso = turkiye_bugun().isoformat()
         if istek.plan_id:
             ozet = plan_gorev_ozeti_getir(
                 user_id=kullanici["id"],
                 plan_id=istek.plan_id,
                 aktif_dersler=istek.dersler,
-                bugun_iso=turkiye_bugun().isoformat(),
+                bugun_iso=bugun_iso,
             )
             if ozet:
                 istek.tamamlanmayan_konular = ozet["tamamlanmayan_konular"]
                 istek.tamamlanan_konular = ozet["tamamlanan_konular"]
-                istek.bugun_tamamlanan_dk = ozet["bugun_tamamlanan_dk"]
+                istek.bugun_tamamlanan_dk = max(
+                    istek.bugun_tamamlanan_dk, ozet["bugun_tamamlanan_dk"]
+                )
+            else:
+                istek.bugun_tamamlanan_dk = max(
+                    istek.bugun_tamamlanan_dk,
+                    kullanici_bugun_tamamlanan_dk_getir(kullanici["id"], bugun_iso),
+                )
+        else:
+            istek.bugun_tamamlanan_dk = max(
+                istek.bugun_tamamlanan_dk,
+                kullanici_bugun_tamamlanan_dk_getir(kullanici["id"], bugun_iso),
+            )
 
         plan = plani_yeniden_dengele(istek)
         plan_uretildi = True

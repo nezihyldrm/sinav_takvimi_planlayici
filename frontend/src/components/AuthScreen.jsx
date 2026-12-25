@@ -1,43 +1,57 @@
 import { useState } from 'react'
-import { Loader2, Lock, Mail, Moon, Palette, Sparkles, Sun } from 'lucide-react'
+import { ArrowLeft, KeyRound, Loader2, Lock, Mail, Moon, Palette, Sparkles, Sun } from 'lucide-react'
 import { supabase } from '../supabaseClient'
-import { AURORA_PALETLERI } from '../theme'
+import { AURORA_PALETLERI, okunakliDersMetinRengi } from '../theme'
+import {
+  GOOGLE_GIRIS_AKTIF,
+  SIFRE_MIN_UZUNLUK,
+  authHatasiniTurkcelestir,
+} from '../authYardimcilari'
 
-function translateAuthError(message) {
-  const lower = (message || '').toLowerCase()
-  if (lower.includes('invalid login credentials')) {
-    return 'E-posta veya şifre hatalı. Lütfen kontrol edip tekrar dene.'
-  }
-  if (lower.includes('email not confirmed')) {
-    return 'E-posta adresin henüz doğrulanmamış. Gelen kutundaki onay linkine tıkla.'
-  }
-  if (lower.includes('user already registered')) {
-    return 'Bu e-posta adresiyle zaten bir hesap var. Giriş Yap sekmesini dene.'
-  }
-  if (lower.includes('password should be at least')) {
-    return 'Şifren en az 6 karakter olmalıdır.'
-  }
-  if (lower.includes('rate limit')) {
-    return 'Çok fazla deneme yapıldı. Lütfen birkaç dakika sonra tekrar dene.'
-  }
-  if (
-    lower.includes('failed to fetch') ||
-    lower.includes('networkerror') ||
-    lower.includes('load failed')
-  ) {
-    return 'İnternet bağlantısı koptu veya sunucuya ulaşılamadı. Lütfen bağlantını kontrol edip tekrar dene.'
-  }
-  return message || 'İşlem sırasında beklenmeyen bir hata oluştu.'
+function GoogleLogo() {
+  return (
+    <svg viewBox="0 0 48 48" className="h-4 w-4" aria-hidden="true">
+      <path
+        fill="#FFC107"
+        d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"
+      />
+      <path
+        fill="#FF3D00"
+        d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"
+      />
+      <path
+        fill="#4CAF50"
+        d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"
+      />
+      <path
+        fill="#1976D2"
+        d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"
+      />
+    </svg>
+  )
 }
 
-export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }) {
-  const [mod, setMod] = useState('giris') // 'giris' | 'kayit'
+export default function AuthScreen({
+  tema,
+  onTemaDegistir,
+  paletId,
+  onPaletSec,
+  baslangicHatasi = '',
+}) {
+  const [mod, setMod] = useState('giris') // 'giris' | 'kayit' | 'sifremi-unuttum'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [yukleniyor, setYukleniyor] = useState(false)
-  const [hata, setHata] = useState('')
+  const [googleYukleniyor, setGoogleYukleniyor] = useState(false)
+  const [hata, setHata] = useState(baslangicHatasi)
   const [bilgi, setBilgi] = useState('')
   const [paletAcik, setPaletAcik] = useState(false)
+
+  const modDegistir = (yeniMod) => {
+    setMod(yeniMod)
+    setHata('')
+    setBilgi('')
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -46,7 +60,16 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
     setYukleniyor(true)
 
     try {
-      if (mod === 'giris') {
+      if (mod === 'sifremi-unuttum') {
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: window.location.origin,
+        })
+        if (error) throw error
+        // Güvenlik gereği hesabın var olup olmadığını açığa vurmayan nötr mesaj
+        setBilgi(
+          'Bu e-posta adresiyle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi. Gelen kutunu ve gereksiz (spam) klasörünü kontrol et; bağlantıya tıklayınca yeni şifreni belirleyebilirsin.'
+        )
+      } else if (mod === 'giris') {
         const { error } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
@@ -74,11 +97,39 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
         }
       }
     } catch (err) {
-      setHata(translateAuthError(err.message))
+      setHata(authHatasiniTurkcelestir(err.message))
     } finally {
       setYukleniyor(false)
     }
   }
+
+  const googleIleGiris = async () => {
+    setHata('')
+    setBilgi('')
+    setGoogleYukleniyor(true)
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin },
+      })
+      if (error) throw error
+      // Başarılıysa tarayıcı Google giriş sayfasına yönlenir
+    } catch (err) {
+      setHata(authHatasiniTurkcelestir(err.message))
+      setGoogleYukleniyor(false)
+    }
+  }
+
+  const sifreSifirlamaModu = mod === 'sifremi-unuttum'
+
+  const sekmeStil = (aktif) =>
+    aktif
+      ? {
+          backgroundColor: 'color-mix(in srgb, var(--c1) 16%, var(--surface))',
+          border: '1px solid color-mix(in srgb, var(--c1) 32%, transparent)',
+          color: 'var(--text)',
+        }
+      : { border: '1px solid transparent', color: 'var(--muted)' }
 
   return (
     <div className="relative flex min-h-[100dvh] items-center justify-center px-4 pt-16 pb-10 sm:py-12">
@@ -170,51 +221,55 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
 
         {/* Aurora v2 Cam Kart */}
         <div className="au-card au-shine p-5 sm:p-6">
-          {/* Sekmeler */}
-          <div
-            className="mb-5 grid grid-cols-2 gap-1 rounded-xl p-1"
-            style={{ backgroundColor: 'var(--surface-subtle)' }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMod('giris')
-                setHata('')
-              }}
-              className="cursor-pointer rounded-lg py-2 text-sm font-semibold transition"
-              style={
-                mod === 'giris'
-                  ? {
-                      backgroundColor: 'color-mix(in srgb, var(--c1) 16%, var(--surface))',
-                      border: '1px solid color-mix(in srgb, var(--c1) 32%, transparent)',
-                      color: 'var(--text)',
-                    }
-                  : { border: '1px solid transparent', color: 'var(--muted)' }
-              }
+          {sifreSifirlamaModu ? (
+            <div className="mb-5">
+              <button
+                type="button"
+                onClick={() => modDegistir('giris')}
+                className="mb-3 inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold transition hover:underline"
+                style={{ color: 'var(--muted)' }}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Girişe dön
+              </button>
+              <h2
+                className="flex items-center gap-2 text-base font-bold"
+                style={{ color: 'var(--text)' }}
+              >
+                <KeyRound className="h-4 w-4" style={{ color: 'var(--c1)' }} />
+                Şifreni Sıfırla
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                Hesabına kayıtlı e-posta adresini yaz; sana yeni şifre belirleyebileceğin bir
+                bağlantı gönderelim.
+              </p>
+            </div>
+          ) : (
+            <div
+              className="mb-5 grid grid-cols-2 gap-1 rounded-xl p-1"
+              style={{ backgroundColor: 'var(--surface-subtle)' }}
             >
-              Giriş Yap
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMod('kayit')
-                setHata('')
-                setBilgi('')
-              }}
-              className="cursor-pointer rounded-lg py-2 text-sm font-semibold transition"
-              style={
-                mod === 'kayit'
-                  ? {
-                      backgroundColor: 'color-mix(in srgb, var(--c1) 16%, var(--surface))',
-                      border: '1px solid color-mix(in srgb, var(--c1) 32%, transparent)',
-                      color: 'var(--text)',
-                    }
-                  : { border: '1px solid transparent', color: 'var(--muted)' }
-              }
-            >
-              Kayıt Ol
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMod('giris')
+                  setHata('')
+                }}
+                className="cursor-pointer rounded-lg py-2 text-sm font-semibold transition"
+                style={sekmeStil(mod === 'giris')}
+              >
+                Giriş Yap
+              </button>
+              <button
+                type="button"
+                onClick={() => modDegistir('kayit')}
+                className="cursor-pointer rounded-lg py-2 text-sm font-semibold transition"
+                style={sekmeStil(mod === 'kayit')}
+              >
+                Kayıt Ol
+              </button>
+            </div>
+          )}
 
           {mod === 'kayit' && (
             <div
@@ -257,32 +312,46 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
               </div>
             </div>
 
-            <div>
-              <label
-                htmlFor="auth-password"
-                className="mb-1.5 block text-xs font-semibold"
-                style={{ color: 'var(--muted)' }}
-              >
-                Şifre
-              </label>
-              <div className="relative">
-                <Lock
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
-                  style={{ color: 'var(--muted)' }}
-                />
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  autoComplete={mod === 'giris' ? 'current-password' : 'new-password'}
-                  placeholder="En az 6 karakter"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="au-input w-full rounded-xl py-2.5 pr-3 pl-9 text-sm"
-                />
+            {!sifreSifirlamaModu && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="auth-password"
+                    className="block text-xs font-semibold"
+                    style={{ color: 'var(--muted)' }}
+                  >
+                    Şifre
+                  </label>
+                  {mod === 'giris' && (
+                    <button
+                      type="button"
+                      onClick={() => modDegistir('sifremi-unuttum')}
+                      className="cursor-pointer text-xs font-semibold transition hover:underline"
+                      style={{ color: okunakliDersMetinRengi('var(--c1)') }}
+                    >
+                      Şifremi unuttum
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+                    style={{ color: 'var(--muted)' }}
+                  />
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    minLength={SIFRE_MIN_UZUNLUK}
+                    autoComplete={mod === 'giris' ? 'current-password' : 'new-password'}
+                    placeholder={`En az ${SIFRE_MIN_UZUNLUK} karakter`}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="au-input w-full rounded-xl py-2.5 pr-3 pl-9 text-sm"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {hata && (
               <div
@@ -306,14 +375,20 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
 
             <button
               type="submit"
-              disabled={yukleniyor}
+              disabled={yukleniyor || googleYukleniyor}
               className="au-btn-primary flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {yukleniyor ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  {mod === 'giris' ? 'Giriş Yapılıyor...' : 'Hesap Oluşturuluyor...'}
+                  {sifreSifirlamaModu
+                    ? 'Bağlantı Gönderiliyor...'
+                    : mod === 'giris'
+                      ? 'Giriş Yapılıyor...'
+                      : 'Hesap Oluşturuluyor...'}
                 </>
+              ) : sifreSifirlamaModu ? (
+                'Sıfırlama Bağlantısı Gönder'
               ) : mod === 'giris' ? (
                 'Giriş Yap'
               ) : (
@@ -321,6 +396,36 @@ export default function AuthScreen({ tema, onTemaDegistir, paletId, onPaletSec }
               )}
             </button>
           </form>
+
+          {GOOGLE_GIRIS_AKTIF && !sifreSifirlamaModu && (
+            <>
+              <div className="my-4 flex items-center gap-3">
+                <span className="h-px flex-1" style={{ backgroundColor: 'var(--line)' }} />
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                  veya
+                </span>
+                <span className="h-px flex-1" style={{ backgroundColor: 'var(--line)' }} />
+              </div>
+              <button
+                type="button"
+                onClick={googleIleGiris}
+                disabled={yukleniyor || googleYukleniyor}
+                className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                style={{
+                  borderColor: 'var(--line)',
+                  backgroundColor: 'var(--surface-subtle)',
+                  color: 'var(--text)',
+                }}
+              >
+                {googleYukleniyor ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <GoogleLogo />
+                )}
+                Google ile devam et
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

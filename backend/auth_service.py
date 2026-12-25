@@ -164,6 +164,7 @@ def _rpc_sonucundan_api_yaniti_uret(
     toplam_kalan_gun: int,
     genel_strateji: str,
     gunun_ipuclari: dict[str, str],
+    sigmayan_konular: list[str] | None = None,
 ) -> PlanApiYaniti:
     gun_haritasi: dict[str, list[KayitliCalismaBloku]] = {}
     for g in sonuc.get("gorevler") or []:
@@ -200,6 +201,7 @@ def _rpc_sonucundan_api_yaniti_uret(
         created_at=str(sonuc.get("created_at", "")),
         kalan_kredi=int(sonuc["kalan_kredi"]),
         gunluk_plan=kayitli_gunler,
+        sigmayan_konular=list(sigmayan_konular or []),
     )
 
 
@@ -341,6 +343,37 @@ def kredi_iade_et(user_id: str, tam_anahtar: str) -> None:
         logger.exception("Kredi iadesi sırasında beklenmeyen bağlantı hatası.")
 
 
+def kullanici_bugun_tamamlanan_dk_getir(user_id: str, bugun_iso: str) -> int:
+    """
+    Aynı gün birden fazla kez yeniden dengeleme yapılsa bile günlük süre sınırının aşılmaması için
+    kullanıcının bugün TÜM planlarında tamamladığı toplam çalışma süresini (dk) okur (O16).
+    """
+    supabase_url = _ayar_al("SUPABASE_URL").rstrip("/")
+    headers = _secret_headers()
+
+    try:
+        resp = requests.get(
+            f"{supabase_url}/rest/v1/gunluk_gorevler",
+            params={
+                "user_id": f"eq.{user_id}",
+                "tarih": f"eq.{bugun_iso}",
+                "tamamlandi": "eq.true",
+                "select": "sure_dk",
+            },
+            headers=headers,
+            timeout=10,
+        )
+    except requests.RequestException:
+        logger.warning("Bugünkü tamamlanan toplam süre okunamadı.")
+        return 0
+
+    if resp.status_code != 200:
+        return 0
+
+    toplam = sum(int(g.get("sure_dk") or 0) for g in (resp.json() or []))
+    return min(720, max(0, toplam))
+
+
 def plan_gorev_ozeti_getir(
     user_id: str,
     plan_id: str,
@@ -349,10 +382,11 @@ def plan_gorev_ozeti_getir(
 ) -> dict:
     """
     Yeniden dengelemede konu kaybını ve günlük süre aşımını önlemek için
-    mevcut planın tamamlanan/kalan görevlerini ve bugün çalışılmış dakikayı doğrudan DB'den okur.
+    mevcut planın tamamlanan/kalan görevlerini ve bugün tüm planlarda çalışılmış dakikayı doğrudan DB'den okur.
     """
     supabase_url = _ayar_al("SUPABASE_URL").rstrip("/")
     headers = _secret_headers()
+    tum_planlar_bugun_dk = kullanici_bugun_tamamlanan_dk_getir(user_id, bugun_iso)
 
     try:
         resp = requests.get(
@@ -407,7 +441,7 @@ def plan_gorev_ozeti_getir(
     return {
         "tamamlanmayan_konular": tamamlanmayanlar,
         "tamamlanan_konular": tamamlananlar,
-        "bugun_tamamlanan_dk": min(720, bugun_tamamlanan_dk),
+        "bugun_tamamlanan_dk": min(720, max(bugun_tamamlanan_dk, tum_planlar_bugun_dk)),
     }
 
 
@@ -492,6 +526,7 @@ def rezerve_plani_kaydet(
         toplam_kalan_gun=plan.toplam_kalan_gun,
         genel_strateji=plan.genel_strateji,
         gunun_ipuclari=gunun_ipuclari,
+        sigmayan_konular=plan.sigmayan_konular,
     )
 
 

@@ -82,9 +82,9 @@ export function turkceAnahtar(metin) {
   return (metin || '').replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase().trim()
 }
 
-// Açık modda sarı/açık ders renklerinin kontrastını WCAG AA düzeyine taşır
+// Açık modda tüm Aurora paletlerinde >= 5.24:1 (WCAG AA 4.5:1 üstü), koyu modda >= 7.54:1 kontrast sağlar
 export function okunakliDersMetinRengi(renkVar) {
-  return `color-mix(in srgb, ${renkVar} 68%, var(--text))`
+  return `color-mix(in srgb, ${renkVar} 46%, var(--text))`
 }
 
 // Plandaki her derse tutarlı bir renk değişkeni (--c1 .. --c5) atar

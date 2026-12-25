@@ -6,6 +6,7 @@ export const VARSAYILAN_POMO_AYARLARI = {
   uzunMolaDk: 15,
   uzunMolaAraligi: 4,
   sesAcik: true,
+  bildirimAcik: true,
   otomatikMola: false,
   otomatikTamamla: true,
 }
@@ -27,6 +28,7 @@ export function pomoAyarlariniOku() {
       uzunMolaDk: Math.min(60, Math.max(5, Number(veri.uzunMolaDk) || 15)),
       uzunMolaAraligi: Math.min(8, Math.max(2, Number(veri.uzunMolaAraligi) || 4)),
       sesAcik: veri.sesAcik !== false,
+      bildirimAcik: veri.bildirimAcik !== false,
       otomatikMola: Boolean(veri.otomatikMola),
       otomatikTamamla: veri.otomatikTamamla !== false,
     }
@@ -73,4 +75,41 @@ export function sureFormatla(saniye) {
   const dk = String(Math.floor(guvenli / 60)).padStart(2, '0')
   const sn = String(guvenli % 60).padStart(2, '0')
   return `${dk}:${sn}`
+}
+
+export function bildirimIzniDurumu() {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported'
+  }
+  return Notification.permission || 'default'
+}
+
+export async function bildirimIzniIste() {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported'
+  }
+  if (Notification.permission !== 'default') {
+    return Notification.permission
+  }
+  try {
+    return await Notification.requestPermission()
+  } catch {
+    return Notification.permission || 'default'
+  }
+}
+
+export function tarayiciBildirimiGonder(baslik, govde) {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false
+  if (Notification.permission !== 'granted') return false
+  try {
+    new Notification(baslik, {
+      body: govde,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: 'sinav-takvimi-pomodoro',
+    })
+    return true
+  } catch {
+    return false
+  }
 }

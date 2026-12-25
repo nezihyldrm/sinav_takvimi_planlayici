@@ -1,4 +1,7 @@
+import { useState } from 'react'
 import {
+  Bell,
+  BellOff,
   LogOut,
   Mail,
   Moon,
@@ -12,7 +15,13 @@ import {
   Zap,
 } from 'lucide-react'
 import { AURORA_PALETLERI } from '../theme'
-import { VARSAYILAN_POMO_AYARLARI } from '../pomodoroUtils'
+import {
+  VARSAYILAN_POMO_AYARLARI,
+  bildirimIzniDurumu,
+  bildirimIzniIste,
+  tarayiciBildirimiGonder,
+} from '../pomodoroUtils'
+import SifreDegistirKarti from './SifreDegistirKarti'
 
 const ODAK_SECENEKLERI = [15, 25, 40, 50]
 const KISA_MOLA_SECENEKLERI = [5, 10, 15]
@@ -67,9 +76,25 @@ export default function AyarlarSekmesi({
   onSesTesti,
   onSeansSayacSifirla,
   email,
+  sifreliHesap = true,
+  onSifreDegisti,
   kredi,
   onCikisYap,
 }) {
+  const [bildirimIzni, setBildirimIzni] = useState(bildirimIzniDurumu)
+
+  const bildirimAnahtariDegistir = async (yeniDeger) => {
+    if (yeniDeger) {
+      const izin = await bildirimIzniIste()
+      setBildirimIzni(izin)
+      if (izin === 'denied') {
+        onPomoAyarGuncelle('bildirimAcik', false)
+        return
+      }
+    }
+    onPomoAyarGuncelle('bildirimAcik', yeniDeger)
+  }
+
   const hapStil = (secili) =>
     secili
       ? {
@@ -237,6 +262,12 @@ export default function AyarlarSekmesi({
               <strong style={{ color: 'var(--text)' }}>Pazartesi 00:00&apos;da</strong>{' '}
               ücretsiz olarak 10&apos;a tamamlanır.
             </p>
+
+            <SifreDegistirKarti
+              email={email}
+              sifreliHesap={sifreliHesap}
+              onBasarili={onSifreDegisti}
+            />
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <button
@@ -427,6 +458,47 @@ export default function AyarlarSekmesi({
                 aciklama="Odak veya mola bittiğinde hafif bildirim sesi çalar"
                 aktif={pomoAyarlari.sesAcik}
                 onDegistir={(val) => onPomoAyarGuncelle('sesAcik', val)}
+              />
+            </div>
+
+            <div style={{ borderColor: 'var(--line)' }}>
+              <AyarAnahtari
+                ariaEtiketi="Tarayıcı bildirimi"
+                etiket={
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {pomoAyarlari.bildirimAcik && bildirimIzni !== 'denied' ? (
+                      <Bell className="h-3.5 w-3.5" style={{ color: 'var(--c1)' }} />
+                    ) : (
+                      <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--muted)' }} />
+                    )}
+                    Tarayıcı Bildirimi
+                    {bildirimIzni === 'granted' && pomoAyarlari.bildirimAcik && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          tarayiciBildirimiGonder(
+                            'Sınav Takvimi Planlayıcı',
+                            'Bildirimler aktif! Seans veya mola bittiğinde haber vereceğiz.'
+                          )
+                        }}
+                        className="cursor-pointer rounded-md border px-2 py-0.5 text-[10px] font-semibold"
+                        style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
+                      >
+                        Test Et
+                      </button>
+                    )}
+                  </span>
+                }
+                aciklama={
+                  bildirimIzni === 'unsupported'
+                    ? 'Bu tarayıcı masaüstü bildirimlerini desteklemiyor'
+                    : bildirimIzni === 'denied'
+                      ? 'Tarayıcı adres çubuğundan bildirim izni engellenmiş'
+                      : 'Sekme arka plandayken odak veya mola bittiğinde masaüstü/mobil bildirim gönderir'
+                }
+                aktif={Boolean(pomoAyarlari.bildirimAcik && bildirimIzni !== 'denied')}
+                onDegistir={bildirimAnahtariDegistir}
               />
             </div>
 

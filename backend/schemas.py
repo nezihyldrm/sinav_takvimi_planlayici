@@ -243,6 +243,10 @@ class CalismaPlaniResponse(BaseModel):
     toplam_kalan_gun: int = Field(..., description="Planlanan toplam çalışma günü sayısı")
     genel_strateji: str = Field(..., description="Tüm sınav dönemine yönelik 1-2 cümlelik genel strateji özeti")
     gunluk_plan: list[GunlukPlan]
+    sigmayan_konular: list[str] = Field(
+        default_factory=list,
+        description="Yeniden dengelemede günlük süre veya kalan gün sınırına sığmayan konular",
+    )
 
 
 class KayitliCalismaBloku(CalismaBloku):
@@ -273,3 +277,7 @@ class PlanApiYaniti(BaseModel):
     created_at: str
     kalan_kredi: int = Field(..., description="İşlem sonrası kullanıcının kalan kredi sayısı")
     gunluk_plan: list[KayitliGunlukPlan]
+    sigmayan_konular: list[str] = Field(
+        default_factory=list,
+        description="Yeniden dengelemede yeni plana sığmayan konuların listesi",
+    )

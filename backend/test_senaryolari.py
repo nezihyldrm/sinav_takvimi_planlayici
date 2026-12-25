@@ -17,9 +17,16 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+import auth_service
 import gemini_service
 import main as backend_main
-from gemini_service import _ders_eslestir, _plani_dogrula_ve_duzelt, plan_olustur, plani_yeniden_dengele
+from gemini_service import (
+    _ders_eslestir,
+    _plani_dogrula_ve_duzelt,
+    eksik_konulari_karsilastir,
+    plan_olustur,
+    plani_yeniden_dengele,
+)
 from schemas import (
     CalismaBloku,
     CalismaPlaniResponse,
@@ -404,6 +411,65 @@ def test_api_rezervasyon_iade_ve_guvenlik():
         assert resp_idem.json()["id"] == "plan-uuid-1"
         gemini_tekrar_mock.assert_not_called()
         print("  [OK] Tek API yanıtında UUID'ler döndü; aynı X-Idempotency-Key tekrarında Gemini çağrılmadan önbellek döndü.")
+
+    # 3.7 K5: Model 24 konudan yalnızca 2'sini döndürürse kalan 22 konu sigmayan_konular içinde eksiksiz raporlanmalı
+    yirmi_dort_konu = [
+        "Algoritmalar: Dinamik Programlama (60 dk)",
+        "Algoritmalar: Doğrusal Programlama (60 dk)",
+        "Veritabanı: SQL Sorguları (60 dk)",
+        *[f"Algoritmalar: Özel Müfredat Başlığı {chr(65 + idx)} (45 dk)" for idx in range(21)],
+    ]
+    kismi_ham_plan = HamCalismaPlaniResponse(
+        toplam_kalan_gun=1,
+        genel_strateji="Dar zamanda öncelikli 2 konu seçildi.",
+        gunluk_plan=[
+            HamGunlukPlan(
+                tarih=g2,
+                calisma_bloklari=[
+                    HamCalismaBloku(ders="Algoritmalar", konu="Dinamik Programlama", sure_dk=60, odak="Soru Çözümü"),
+                    HamCalismaBloku(ders="Veritabanı", konu="SQL Sorguları", sure_dk=60, odak="Konu Tekrarı"),
+                ],
+                gunun_ipucu="Önce temel konular.",
+            )
+        ],
+    )
+    dengele_24 = YenidenDengeleIstegi(
+        dersler=[
+            DersGirdisi(ad="Algoritmalar", sinav_tarihi=g2, zorluk=5),
+            DersGirdisi(ad="Veritabanı", sinav_tarihi=g2, zorluk=4),
+        ],
+        gunluk_saat=2.0,
+        tamamlanmayan_konular=yirmi_dort_konu,
+    )
+    with patch.object(gemini_service, "_takvim_uret", return_value=kismi_ham_plan):
+        sonuc_k5 = plani_yeniden_dengele(dengele_24)
+        assert len(sonuc_k5.sigmayan_konular) == 22, (
+            f"22 sığmayan konu bekleniyordu, dönen ({len(sonuc_k5.sigmayan_konular)}): {sonuc_k5.sigmayan_konular}"
+        )
+        assert "Algoritmalar: Doğrusal Programlama (60 dk)" in sonuc_k5.sigmayan_konular
+        print("  [OK] K5: 24 konudan sığmayan 22 tanesi ('Doğrusal Programlama' dahil) doğru tespit edildi.")
+
+    # 3.8 O16: Aynı gün 2. dengelemede aktif planda biten blok 0 olsa bile diğer planlardaki bugünkü süre hesaba katılmalı
+    sahte_gorev_resp = MagicMock(
+        status_code=200,
+        json=lambda: [
+            {"tarih": bugun.isoformat(), "ders": "Algoritmalar", "konu": "Graf", "sure_dk": 60, "tamamlandi": False}
+        ],
+    )
+    with (
+        patch.object(auth_service, "_secret_headers", return_value={"apikey": "test"}),
+        patch.object(auth_service, "_ayar_al", return_value="https://ornek.supabase.co"),
+        patch.object(auth_service, "kullanici_bugun_tamamlanan_dk_getir", return_value=180),
+        patch.object(auth_service.requests, "get", return_value=sahte_gorev_resp),
+    ):
+        ozet_o16 = auth_service.plan_gorev_ozeti_getir(
+            user_id="u1",
+            plan_id="ikinci-plan-id",
+            aktif_dersler=[DersGirdisi(ad="Algoritmalar", sinav_tarihi=g2, zorluk=5)],
+            bugun_iso=bugun.isoformat(),
+        )
+        assert ozet_o16["bugun_tamamlanan_dk"] == 180, f"Tüm planların bugünkü 180 dk süresi korunmadı: {ozet_o16}"
+        print("  [OK] O16: Aynı gün 2. dengelemede önceki planda çalışılan 180 dk tüm planlardan toplandı.")
 
 
 def test_canli_3_yakin_sinav_ve_yeniden_dengele():

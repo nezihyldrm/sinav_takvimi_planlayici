@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Calendar,
@@ -44,24 +44,47 @@ import {
   temayiUygula,
   turkceAnahtar,
 } from './theme'
-import AuthScreen from './components/AuthScreen'
-import TakvimIndirModal from './components/TakvimIndirModal'
+import { authUrlDonusunuOku, authUrlHatasiniTemizle } from './authYardimcilari'
 import PomodoroKart, { PomodoroNoktalari } from './components/PomodoroKart'
-import PomodoroSekmesi from './components/PomodoroSekmesi'
-import AyarlarSekmesi from './components/AyarlarSekmesi'
+import {
+  CanliPomoIlerlemeCubugu,
+  PomoSekmeBasligi,
+  UstCubukPomoRozeti,
+} from './components/PomoCanliParcalar'
 import {
   VARSAYILAN_POMO_AYARLARI,
   asamaSuresiSn,
+  bildirimIzniIste,
   pomoAyarlariniKaydet,
   pomoAyarlariniOku,
   pomodoroToplamHesapla,
-  sureFormatla,
+  tarayiciBildirimiGonder,
 } from './pomodoroUtils'
+import {
+  pomoBaslat,
+  pomoBellekTemizle,
+  pomoDuraklat,
+  pomoKullaniciYukle,
+  pomoSifirla,
+  pomoYapiGuncelle,
+  usePomoYapisi,
+} from './pomoSayacMotoru'
+
+// Q13: İkincil ekranları ve .ics penceresini isteğe bağlı (lazy) paketlere böl
+const AuthScreen = lazy(() => import('./components/AuthScreen'))
+const SifreYenileEkrani = lazy(() => import('./components/SifreYenileEkrani'))
+const PomodoroSekmesi = lazy(() => import('./components/PomodoroSekmesi'))
+const AyarlarSekmesi = lazy(() => import('./components/AyarlarSekmesi'))
+const TakvimIndirModal = lazy(() => import('./components/TakvimIndirModal'))
 
 const API_BASE =
   import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
 
 const MAKS_DERS_SAYISI = 12
+
+// Supabase istemcisi URL'deki #type=recovery / #error_code=... parametrelerini birkaç
+// milisaniye içinde temizlediği için bunları modül yüklenirken (senkron) bir kez okuyoruz.
+const ILK_AUTH_DONUSU = authUrlDonusunuOku()
 
 const URETIM_ADIMLARI = [
   'Sınav tarihlerini ve kalan günleri sıralıyorum',
@@ -372,6 +395,9 @@ export default function App() {
   const [session, setSession] = useState(null)
   const [oturumKontrolEdiliyor, setOturumKontrolEdiliyor] = useState(true)
   const [kredi, setKredi] = useState(null)
+  // E-postadaki şifre sıfırlama bağlantısından gelindiyse yeni şifre ekranı gösterilir
+  const [sifreYenilemeModu, setSifreYenilemeModu] = useState(ILK_AUTH_DONUSU.kurtarma)
+  const [authUrlHatasi] = useState(ILK_AUTH_DONUSU.hata)
 
   // YENİ PLAN sekmesine özel bağımsız form durumları (aktif planı etkilemez!)
   const [planBasligi, setPlanBasligi] = useState('')
@@ -387,6 +413,7 @@ export default function App() {
   const [plan, setPlan] = useState(null)
   const [gecmisPlanlar, setGecmisPlanlar] = useState([])
   const [planAciliyor, setPlanAciliyor] = useState(false)
+  const [yuklenenUserId, setYuklenenUserId] = useState(null)
   const [veriYuklemeHatasi, setVeriYuklemeHatasi] = useState('')
   const [silOnayPlanId, setSilOnayPlanId] = useState(null)
 
@@ -399,6 +426,7 @@ export default function App() {
   const [hata, setHata] = useState('')
   const [dengelemeUyarisi, setDengelemeUyarisi] = useState('')
   const [dengeYarindanOnerisi, setDengeYarindanOnerisi] = useState(false)
+  const [sigmayanKonular, setSigmayanKonular] = useState([])
   const [bildirim, setBildirim] = useState('')
   const [sunucuDurumu, setSunucuDurumu] = useState({
     kontrolEdildi: false,
@@ -406,17 +434,20 @@ export default function App() {
     hazir: true,
   })
 
-  // Takvime bağlı Pomodoro durumu ve ayarları
+  // Takvime bağlı Pomodoro durumu ve ayarları (saniyelik geri sayım izole motorda tutulur — Q12 & O8)
   const [pomoAyarlari, setPomoAyarlari] = useState(pomoAyarlariniOku)
-  const [aktifGorevId, setAktifGorevId] = useState(null)
-  const [pomoAsama, setPomoAsama] = useState('odak') // 'odak' | 'kisa' | 'uzun'
-  const [pomoCalisiyor, setPomoCalisiyor] = useState(false)
-  const [pomoCalisanSn, setPomoCalisanSn] = useState(0)
-  const [pomoDuraklatildiSn, setPomoDuraklatildiSn] = useState(null)
-  const [pomoKosumNo, setPomoKosumNo] = useState(0)
-  const [pomoOdakSayaci, setPomoOdakSayaci] = useState(0)
-  const [toplamOdakDk, setToplamOdakDk] = useState(0)
   const [pomoSayilari, setPomoSayilari] = useState({})
+  const pomoYapisi = usePomoYapisi()
+  const {
+    calisiyor: pomoCalisiyor,
+    duraklatildiSn: pomoDuraklatildiSn,
+    asama: pomoAsama,
+    aktifGorevId,
+    odakSayaci: pomoOdakSayaci,
+    toplamOdakDk,
+    suresiDoldu: pomoSuresiDoldu,
+    bitenSeansSn: pomoBitenSeansSn,
+  } = pomoYapisi
 
   const bildirimZamanlayiciRef = useRef(null)
   const paletMenuRef = useRef(null)
@@ -425,6 +456,8 @@ export default function App() {
 
   const bugunIso = istanbulBugunIso()
   const aktifUserId = session?.user?.id || null
+  const ilkVeriYukleniyor =
+    Boolean(aktifUserId) && yuklenenUserId !== aktifUserId && !veriYuklemeHatasi
 
   const icsModalKapat = useCallback(() => {
     setIcsModalAcik(false)
@@ -509,21 +542,29 @@ export default function App() {
 
   // Supabase oturum durumunu dinle; çıkışta tüm kullanıcı durumunu sıfırla
   useEffect(() => {
+    authUrlHatasiniTemizle()
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session)
       if (data.session?.user?.id) {
         setPomoSayilari(kayitliPomoSayilariniOku(data.session.user.id))
+        pomoKullaniciYukle(data.session.user.id, istanbulBugunIso())
       }
       setOturumKontrolEdiliyor(false)
     })
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession)
+      if (event === 'PASSWORD_RECOVERY') {
+        setSifreYenilemeModu(true)
+      }
       if (nextSession?.user?.id) {
         setPomoSayilari(kayitliPomoSayilariniOku(nextSession.user.id))
+        pomoKullaniciYukle(nextSession.user.id, istanbulBugunIso())
       } else {
+        setSifreYenilemeModu(false)
+        pomoBellekTemizle()
         // Çıkış yapıldığında hiçbir kişisel veri yeni kullanıcıya sızmamalı
         setKredi(null)
         setPlan(null)
@@ -534,17 +575,13 @@ export default function App() {
         setGunlukSaat(4)
         setDengeDersler([])
         setDengeGunlukSaat(4)
-        setAktifGorevId(null)
-        setPomoCalisiyor(false)
-        setPomoDuraklatildiSn(null)
-        setPomoAsama('odak')
-        setPomoOdakSayaci(0)
-        setToplamOdakDk(0)
         setPomoSayilari({})
         setSilOnayPlanId(null)
         setHata('')
         setDengelemeUyarisi('')
         setDengeYarindanOnerisi(false)
+        setSigmayanKonular([])
+        setYuklenenUserId(null)
         setVeriYuklemeHatasi('')
         setAktifSekme('bugun')
         olusturIstekAnahtariRef.current = null
@@ -589,6 +626,8 @@ export default function App() {
             'Kayıtlı planların yüklenirken bir bağlantı sorunu oluştu.'
           )
         )
+      } finally {
+        setYuklenenUserId(userId)
       }
     },
     [dengeFormunuPlanaSenkronla]
@@ -663,13 +702,6 @@ export default function App() {
     aktifGorevTamamlananSeans
   )
 
-  // Sayaç çalışmıyorken ve duraklatılmamışken doğrudan aktif görevin tam süresini göster (15 dk blok -> 15:00)
-  const gosterilenKalanSn = pomoCalisiyor
-    ? pomoCalisanSn
-    : pomoDuraklatildiSn !== null
-      ? pomoDuraklatildiSn
-      : pomoToplamSn
-
   // Ders -> Aurora v2 renk değişkeni eşleştirmesi
   const dersRengiAl = useMemo(
     () => dersRenkHaritasiOlustur(plan?.dersler || dersler, plan?.gunluk_plan || []),
@@ -678,7 +710,7 @@ export default function App() {
 
   // Tik atıldığında anında arayüzü güncelle ve Supabase'e kaydet
   const blokToggle = useCallback(
-    async (gorevId, mevcutDurum) => {
+    async (gorevId, mevcutDurum, sayaciKorunsun = false) => {
       setDengelemeUyarisi('')
       setDengeYarindanOnerisi(false)
       setHata('')
@@ -701,12 +733,9 @@ export default function App() {
 
       durumUygula(yeniDurum)
 
-      // O an çalışmakta/seçili olan bloğa tik atılırsa sayacı kesin olarak durdur (sıradaki bloğa süre aktarma!)
-      if (yeniDurum && (gorevId === aktifGorevId || gorevId === aktifGorev?.id)) {
-        setPomoCalisiyor(false)
-        setPomoDuraklatildiSn(null)
-        setPomoAsama('odak')
-        setAktifGorevId(null)
+      // O an çalışmakta/seçili olan bloğa elle tik atılırsa sayacı kesin olarak durdur (sıradaki bloğa süre aktarma!)
+      if (!sayaciKorunsun && yeniDurum && (gorevId === aktifGorevId || gorevId === aktifGorev?.id)) {
+        pomoSifirla({ asama: 'odak', aktifGorevId: null })
       }
 
       try {
@@ -722,7 +751,7 @@ export default function App() {
     [aktifGorevId, aktifGorev?.id]
   )
 
-  // Pomodoro zamanlayıcı ve aşama tamamlama döngüsü
+  // Pomodoro aşama tamamlama döngüsü (geri sayım izole pomoSayacMotoru içinde çalışır)
   const pomoDurumRef = useRef({})
   useEffect(() => {
     pomoDurumRef.current = {
@@ -730,8 +759,10 @@ export default function App() {
       pomoAyarlari,
       aktifGorev,
       pomoToplamSn,
+      pomoBitenSeansSn,
       pomoSayilari,
       pomoOdakSayaci,
+      toplamOdakDk,
       blokToggle,
       kisaBildirimGoster,
     }
@@ -742,9 +773,11 @@ export default function App() {
       pomoAsama: asama,
       pomoAyarlari: ayarlar,
       aktifGorev: gorev,
-      pomoToplamSn: bitenSeansSn,
+      pomoToplamSn: varsayilanSeansSn,
+      pomoBitenSeansSn: kaydedilenSeansSn,
       pomoSayilari: sayilar,
       pomoOdakSayaci: odakSayaci,
+      toplamOdakDk: mevcutToplamDk,
       blokToggle: toggleFn,
       kisaBildirimGoster: bildirimFn,
     } = pomoDurumRef.current
@@ -753,15 +786,15 @@ export default function App() {
       hafifZilCal()
     }
 
-    setPomoDuraklatildiSn(null)
-
     if (asama === 'odak') {
       const yeniOdakSayaci = odakSayaci + 1
       const uzunMolaZamani = yeniOdakSayaci % ayarlar.uzunMolaAraligi === 0
-      const kazanilanDk = Math.max(1, Math.round((bitenSeansSn || ayarlar.odakDk * 60) / 60))
-
-      setPomoOdakSayaci(yeniOdakSayaci)
-      setToplamOdakDk((prev) => prev + kazanilanDk)
+      const bitenSn = kaydedilenSeansSn || varsayilanSeansSn || ayarlar.odakDk * 60
+      const kazanilanDk = Math.max(1, Math.round(bitenSn / 60))
+      const yeniToplamDk = mevcutToplamDk + kazanilanDk
+      const molaDk = uzunMolaZamani ? ayarlar.uzunMolaDk : ayarlar.kisaMolaDk
+      let sonrakiAktifId = gorev ? gorev.id : null
+      let bildirimMetni = 'Odak süresi tamamlandı! Mola zamanı.'
 
       if (gorev) {
         const toplamPomo = pomodoroToplamHesapla(gorev.sure_dk, ayarlar.odakDk)
@@ -769,141 +802,116 @@ export default function App() {
         setPomoSayilari((prev) => ({ ...prev, [gorev.id]: yeniTamamlanan }))
 
         if (ayarlar.otomatikTamamla && yeniTamamlanan >= toplamPomo && !gorev.tamamlandi) {
-          toggleFn(gorev.id, false)
-          bildirimFn(
-            `✓ "${gorev.konu}" tamamlandı ve takvimde işaretlendi! Şimdi ${uzunMolaZamani ? ayarlar.uzunMolaDk : ayarlar.kisaMolaDk} dk mola.`
-          )
+          sonrakiAktifId = null
+          toggleFn(gorev.id, false, true)
+          bildirimMetni = `✓ "${gorev.konu}" tamamlandı ve takvimde işaretlendi! Şimdi ${molaDk} dk mola.`
         } else {
-          bildirimFn(
-            `Odak tamamlandı! Şimdi ${uzunMolaZamani ? `${ayarlar.uzunMolaDk} dk uzun` : `${ayarlar.kisaMolaDk} dk kısa`} mola zamanı.`
-          )
+          bildirimMetni = `Odak tamamlandı! Şimdi ${uzunMolaZamani ? `${molaDk} dk uzun` : `${molaDk} dk kısa`} mola zamanı.`
         }
-      } else {
-        bildirimFn('Odak süresi tamamlandı! Mola zamanı.')
+      }
+
+      bildirimFn(bildirimMetni)
+      if (ayarlar.bildirimAcik) {
+        tarayiciBildirimiGonder('Odak Seansı Tamamlandı', bildirimMetni)
       }
 
       const sonrakiAsama = uzunMolaZamani ? 'uzun' : 'kisa'
       const molaSn = asamaSuresiSn(sonrakiAsama, ayarlar)
-      setPomoAsama(sonrakiAsama)
-      setPomoCalisanSn(molaSn)
+      pomoYapiGuncelle({
+        odakSayaci: yeniOdakSayaci,
+        toplamOdakDk: yeniToplamDk,
+        aktifGorevId: sonrakiAktifId,
+      })
       if (ayarlar.otomatikMola) {
-        setPomoCalisiyor(true)
-        setPomoKosumNo((n) => n + 1)
+        pomoBaslat({ sureSn: molaSn, asama: sonrakiAsama, aktifGorevId: sonrakiAktifId })
       } else {
-        setPomoCalisiyor(false)
+        pomoSifirla({
+          asama: sonrakiAsama,
+          aktifGorevId: sonrakiAktifId,
+          odakSayaci: yeniOdakSayaci,
+          toplamOdakDk: yeniToplamDk,
+        })
       }
     } else {
-      setPomoCalisiyor(false)
-      setPomoAsama('odak')
-      bildirimFn('Mola bitti! Sıradaki odak seansına hazırsın.')
+      pomoSifirla({ asama: 'odak' })
+      const molaMesaji = 'Mola bitti! Sıradaki odak seansına hazırsın.'
+      bildirimFn(molaMesaji)
+      if (ayarlar.bildirimAcik) {
+        tarayiciBildirimiGonder('Mola Sona Erdi', molaMesaji)
+      }
     }
   }, [])
 
-  // Date.now() tabanlı zamanlayıcı: telefon ekranı kilitlense bile gerçek zamandan sapmaz
+  // İzole sayaç süresi dolduğunda (veya yenileme sırasında dolmuşsa plan yüklendikten hemen sonra) aşamayı tamamla
   useEffect(() => {
-    if (!pomoCalisiyor) return
-
-    const bitisZamaniMs = Date.now() + pomoCalisanSn * 1000
-    let bitti = false
-
-    const guncelle = () => {
-      if (bitti) return
-      const kalan = Math.ceil((bitisZamaniMs - Date.now()) / 1000)
-      if (kalan <= 0) {
-        bitti = true
-        clearInterval(interval)
-        setPomoCalisanSn(0)
-        asamaTamamla()
-      } else {
-        setPomoCalisanSn(kalan)
-      }
-    }
-
-    const interval = setInterval(guncelle, 500)
-    const gorunurlukDegisti = () => {
-      if (document.visibilityState === 'visible') guncelle()
-    }
-    document.addEventListener('visibilitychange', gorunurlukDegisti)
-
-    return () => {
-      clearInterval(interval)
-      document.removeEventListener('visibilitychange', gorunurlukDegisti)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pomoCalisiyor, pomoKosumNo, asamaTamamla])
-
-  // Sayaç çalışırken sekme başlığında süreyi göster
-  useEffect(() => {
-    if (pomoCalisiyor) {
-      const etiket = aktifGorev ? aktifGorev.ders : 'Odak'
-      document.title = `${sureFormatla(gosterilenKalanSn)} · ${etiket} — Sınav Takvimi`
-    } else {
-      document.title = 'Sınav Takvimi Planlayıcı — AI Çalışma Asistanı'
-    }
-  }, [pomoCalisiyor, gosterilenKalanSn, aktifGorev])
+    if (!pomoSuresiDoldu || ilkVeriYukleniyor) return
+    asamaTamamla()
+  }, [pomoSuresiDoldu, ilkVeriYukleniyor, asamaTamamla])
 
   const pomoBaslatDuraklat = () => {
     if (pomoCalisiyor) {
-      setPomoDuraklatildiSn(pomoCalisanSn)
-      setPomoCalisiyor(false)
+      pomoDuraklat()
       return
     }
-    // Başlatılırken aktif görevin kimliğini sabitle (sonradan tik atılırsa başka bloğa kaymasın)
-    if (aktifGorev && aktifGorev.id !== aktifGorevId) {
-      setAktifGorevId(aktifGorev.id)
+    if (pomoAyarlari.bildirimAcik) {
+      bildirimIzniIste()
     }
+    const sabitGorevId = aktifGorev ? aktifGorev.id : aktifGorevId
     const baslangicSn = pomoDuraklatildiSn !== null ? pomoDuraklatildiSn : pomoToplamSn
-    setPomoCalisanSn(baslangicSn)
-    setPomoDuraklatildiSn(null)
-    setPomoCalisiyor(true)
-    setPomoKosumNo((n) => n + 1)
+    pomoBaslat({
+      sureSn: baslangicSn,
+      asama: pomoAsama,
+      aktifGorevId: sabitGorevId,
+    })
   }
 
-  const pomoSifirla = () => {
-    setPomoCalisiyor(false)
-    setPomoDuraklatildiSn(null)
+  const pomoSayaciSifirla = () => {
+    pomoSifirla()
   }
 
   const pomoAsamaSec = (yeniAsama) => {
-    setPomoCalisiyor(false)
-    setPomoDuraklatildiSn(null)
-    setPomoAsama(yeniAsama)
+    pomoSifirla({ asama: yeniAsama })
   }
 
   const pomoAsamaAtla = () => {
     if (pomoAsama === 'odak') {
-      const uzunSira =
-        pomoOdakSayaci > 0 && (pomoOdakSayaci + 1) % pomoAyarlari.uzunMolaAraligi === 0
-      pomoAsamaSec(uzunSira ? 'uzun' : 'kisa')
+      const yeniSayac = pomoOdakSayaci + 1
+      const uzunSira = yeniSayac % pomoAyarlari.uzunMolaAraligi === 0
+      pomoSifirla({
+        asama: uzunSira ? 'uzun' : 'kisa',
+        odakSayaci: yeniSayac,
+      })
     } else {
-      pomoAsamaSec('odak')
+      pomoSifirla({ asama: 'odak' })
     }
   }
 
   const goreveOdakla = (gorev) => {
+    if (pomoAyarlari.bildirimAcik) {
+      bildirimIzniIste()
+    }
     const oncekiSeans = pomoSayilari[gorev.id] || 0
     const hedefSn = asamaSuresiSn('odak', pomoAyarlari, gorev, oncekiSeans)
-    setAktifGorevId(gorev.id)
-    setPomoAsama('odak')
-    setPomoDuraklatildiSn(null)
-    setPomoCalisanSn(hedefSn)
-    setPomoCalisiyor(true)
-    setPomoKosumNo((n) => n + 1)
+    pomoBaslat({
+      sureSn: hedefSn,
+      asama: 'odak',
+      aktifGorevId: gorev.id,
+    })
     kisaBildirimGoster(`▶ "${gorev.konu}" için Pomodoro başlatıldı`)
   }
 
   const pomoAyarGuncelle = (alan, deger) => {
     const guncel = { ...pomoAyarlari, [alan]: deger }
     setPomoAyarlari(guncel)
-    if (!pomoCalisiyor) {
-      setPomoDuraklatildiSn(null)
+    if (!pomoCalisiyor && pomoDuraklatildiSn !== null) {
+      pomoYapiGuncelle({ duraklatildiSn: null })
     }
   }
 
   const pomoAyarlariniSifirla = () => {
     setPomoAyarlari({ ...VARSAYILAN_POMO_AYARLARI })
-    if (!pomoCalisiyor) {
-      setPomoDuraklatildiSn(null)
+    if (!pomoCalisiyor && pomoDuraklatildiSn !== null) {
+      pomoYapiGuncelle({ duraklatildiSn: null })
     }
     kisaBildirimGoster('Pomodoro ayarları varsayılana döndürüldü.')
   }
@@ -962,6 +970,7 @@ export default function App() {
     setHata('')
     setDengelemeUyarisi('')
     setDengeYarindanOnerisi(false)
+    setSigmayanKonular([])
     setPlanAciliyor(true)
     try {
       const detay = await planDetayGetir(planId)
@@ -972,10 +981,7 @@ export default function App() {
       dengeFormunuPlanaSenkronla(detay)
       setSeciliGunTarihi('')
       setHaftaSayfasi(bugunHaftaIndeksiBul(detay, bugunIso))
-      setAktifGorevId(null)
-      setPomoCalisiyor(false)
-      setPomoDuraklatildiSn(null)
-      setPomoAsama('odak')
+      pomoSifirla({ asama: 'odak', aktifGorevId: null })
       setAktifSekme('bugun')
     } catch (err) {
       setHata('Plan yüklenirken bir hata oluştu: ' + hataMesajiniTurkcelestir(err))
@@ -994,9 +1000,7 @@ export default function App() {
       setGecmisPlanlar(yeniListe)
 
       if (plan?.id === planId) {
-        setPomoCalisiyor(false)
-        setPomoDuraklatildiSn(null)
-        setAktifGorevId(null)
+        pomoSifirla({ asama: 'odak', aktifGorevId: null })
         if (yeniListe.length > 0) {
           const sonraki = await planDetayGetir(yeniListe[0].id)
           if (gecerliPlanYanitiMi(sonraki)) {
@@ -1065,7 +1069,10 @@ export default function App() {
 
       const data = await guvenliJsonOku(response)
       if (!response.ok) {
-        olusturIstekAnahtariRef.current = null
+        // 429 ("zaten hazırlanan bir planın var") veya 504 zaman aşımında anahtarı koru ki sonraki deneme çift kredi harcamasın (O4)
+        if (response.status !== 429 && response.status !== 504) {
+          olusturIstekAnahtariRef.current = null
+        }
         throw new Error(data.detail || 'Plan oluşturulurken bir hata oluştu.')
       }
       if (!gecerliPlanYanitiMi(data)) {
@@ -1074,6 +1081,7 @@ export default function App() {
       }
 
       olusturIstekAnahtariRef.current = null
+      setSigmayanKonular([])
       if (typeof data.kalan_kredi === 'number') {
         setKredi(data.kalan_kredi)
       }
@@ -1083,10 +1091,7 @@ export default function App() {
       setSeciliGunTarihi('')
       setHaftaSayfasi(bugunHaftaIndeksiBul(data, bugunIso))
       setPlanBasligi('')
-      setAktifGorevId(null)
-      setPomoCalisiyor(false)
-      setPomoDuraklatildiSn(null)
-      setPomoAsama('odak')
+      pomoSifirla({ asama: 'odak', aktifGorevId: null })
       setGecmisPlanlar((prev) => [
         {
           id: data.id,
@@ -1115,6 +1120,7 @@ export default function App() {
     setHata('')
     setDengelemeUyarisi('')
     setDengeYarindanOnerisi(false)
+    setSigmayanKonular([])
 
     const kaynakDersler = dengeDersler.length > 0 ? dengeDersler : plan.dersler || []
     const gecerliDersler = kaynakDersler
@@ -1238,7 +1244,9 @@ export default function App() {
 
       const data = await guvenliJsonOku(response)
       if (!response.ok) {
-        dengeleIstekAnahtariRef.current = null
+        if (response.status !== 429 && response.status !== 504) {
+          dengeleIstekAnahtariRef.current = null
+        }
         throw new Error(data.detail || 'Yeniden dengeleme başarısız oldu.')
       }
       if (!gecerliPlanYanitiMi(data)) {
@@ -1251,15 +1259,15 @@ export default function App() {
         setKredi(data.kalan_kredi)
       }
 
+      const aciktaKalanlar = Array.isArray(data.sigmayan_konular) ? data.sigmayan_konular : []
+      setSigmayanKonular(aciktaKalanlar)
+
       setPlan(data)
       dengeFormunuPlanaSenkronla(data)
       setSeciliGunTarihi('')
       setHaftaSayfasi(bugunHaftaIndeksiBul(data, bugunIso))
       setDuzenlemeAcik(false)
-      setAktifGorevId(null)
-      setPomoCalisiyor(false)
-      setPomoDuraklatildiSn(null)
-      setPomoAsama('odak')
+      pomoSifirla({ asama: 'odak', aktifGorevId: null })
       setGecmisPlanlar((prev) => [
         {
           id: data.id,
@@ -1460,23 +1468,61 @@ export default function App() {
     )
   }
 
-  const dengelemeUyariKutusu = dengelemeUyarisi && (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs font-medium"
-      style={{ color: 'var(--alert-amber-text)' }}
-    >
-      <span>{dengelemeUyarisi}</span>
-      {dengeYarindanOnerisi && (
-        <button
-          type="button"
-          onClick={() => handleYenidenDengele({ yarindanBasla: true })}
-          disabled={dengeleniyor || kredi === 0}
-          className="cursor-pointer rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-bold transition hover:opacity-90"
+  const dengelemeUyariKutusu = (dengelemeUyarisi || sigmayanKonular.length > 0) && (
+    <div className="space-y-2">
+      {dengelemeUyarisi && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs font-medium"
           style={{ color: 'var(--alert-amber-text)' }}
         >
-          Bugün hiç çalışamadım — Yarına Kaydır
-        </button>
+          <span>{dengelemeUyarisi}</span>
+          {dengeYarindanOnerisi && (
+            <button
+              type="button"
+              onClick={() => handleYenidenDengele({ yarindanBasla: true })}
+              disabled={dengeleniyor || kredi === 0}
+              className="cursor-pointer rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-bold transition hover:opacity-90"
+              style={{ color: 'var(--alert-amber-text)' }}
+            >
+              Bugün hiç çalışamadım — Yarına Kaydır
+            </button>
+          )}
+        </div>
+      )}
+
+      {sigmayanKonular.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-3 text-xs"
+          style={{ color: 'var(--alert-amber-text)' }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-bold">
+              Günlük çalışma sınırı aşılmadığı için {sigmayanKonular.length} konu yeni plana
+              sığmadı:
+            </p>
+            <button
+              type="button"
+              onClick={() => setSigmayanKonular([])}
+              aria-label="Sığmayan konular uyarısını kapat"
+              className="cursor-pointer rounded p-0.5 opacity-80 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <ul className="mt-1.5 list-inside list-disc space-y-0.5 font-medium">
+            {sigmayanKonular.slice(0, 8).map((konu) => (
+              <li key={konu}>{konu}</li>
+            ))}
+            {sigmayanKonular.length > 8 && (
+              <li>ve +{sigmayanKonular.length - 8} konu daha...</li>
+            )}
+          </ul>
+          <p className="mt-1.5 opacity-90">
+            İstersen günlük çalışma saatini artırıp yeniden dengeleyebilirsin.
+          </p>
+        </div>
       )}
     </div>
   )
@@ -1500,27 +1546,54 @@ export default function App() {
     )
   }
 
+  const sekmeYukleniyorKart = (
+    <div className="au-card flex min-h-[360px] items-center justify-center p-8">
+      <div className="flex items-center gap-2.5 text-sm" style={{ color: 'var(--muted)' }}>
+        <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--c1)' }} />
+        Yükleniyor...
+      </div>
+    </div>
+  )
+
+  if (session && sifreYenilemeModu) {
+    return (
+      <Suspense fallback={sekmeYukleniyorKart}>
+        <SifreYenileEkrani
+          email={session.user?.email}
+          onTamamlandi={() => {
+            setSifreYenilemeModu(false)
+            kisaBildirimGoster('Şifren güncellendi, hoş geldin!')
+          }}
+        />
+      </Suspense>
+    )
+  }
+
   if (!session) {
     return (
-      <AuthScreen
-        tema={tema}
-        onTemaDegistir={temaDegistir}
-        paletId={paletId}
-        onPaletSec={setPaletId}
-      />
+      <Suspense fallback={sekmeYukleniyorKart}>
+        <AuthScreen
+          tema={tema}
+          onTemaDegistir={temaDegistir}
+          paletId={paletId}
+          onPaletSec={setPaletId}
+          baslangicHatasi={authUrlHatasi}
+        />
+      </Suspense>
     )
   }
 
   const ilkSinav = yaklasanSinavlar[0] || null
   const digerSinavlar = yaklasanSinavlar.slice(1)
-  const pomoYuzde =
-    pomoToplamSn > 0
-      ? Math.max(0, Math.min(100, Math.round((1 - gosterilenKalanSn / pomoToplamSn) * 100)))
-      : 0
   const bekleyenGorevler = tumGorevler.filter((g) => !g.tamamlandi)
 
   return (
     <div className="pb-safe-nav relative min-h-[100dvh] md:pb-12">
+      <PomoSekmeBasligi
+        calisiyor={pomoCalisiyor}
+        toplamSn={pomoToplamSn}
+        dersAdi={aktifGorev?.ders}
+      />
       {/* Aurora v2 Arka Plan Yumuşak Işık Küreleri */}
       <div className="au-ambient">
         <i className="orb orb-1" />
@@ -1549,22 +1622,10 @@ export default function App() {
 
             {/* Başka sekmedeyken çalışan Pomodoro mini göstergesi */}
             {pomoCalisiyor && aktifSekme !== 'bugun' && aktifSekme !== 'pomodoro' && (
-              <button
-                type="button"
-                onClick={() => setAktifSekme('pomodoro')}
-                className="font-mono-num ml-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold sm:ml-1 sm:px-2.5 sm:py-1 sm:text-xs"
-                style={{
-                  backgroundColor: 'color-mix(in srgb, var(--c1) 14%, transparent)',
-                  borderColor: 'color-mix(in srgb, var(--c1) 35%, transparent)',
-                  color: 'var(--text)',
-                }}
-              >
-                <i
-                  className="au-blink inline-block h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: 'var(--c1)' }}
-                />
-                {sureFormatla(gosterilenKalanSn)}
-              </button>
+              <UstCubukPomoRozeti
+                toplamSn={pomoToplamSn}
+                onTikla={() => setAktifSekme('pomodoro')}
+              />
             )}
           </div>
 
@@ -1807,7 +1868,7 @@ export default function App() {
           )}
 
         {/* Plan Yükleniyor / Veri Yükleme Hatası Durumu */}
-        {planAciliyor ? (
+        {planAciliyor || (ilkVeriYukleniyor && aktifSekme !== 'yeni' && aktifSekme !== 'ayarlar') ? (
           <div className="au-card flex min-h-[420px] items-center justify-center p-8">
             <div className="flex items-center gap-2.5 text-sm" style={{ color: 'var(--muted)' }}>
               <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--c1)' }} />
@@ -1837,6 +1898,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setVeriYuklemeHatasi('')
+                setYuklenenUserId(null)
                 kullaniciVerileriniYukle(aktifUserId, false)
               }}
               className="au-btn-primary mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold"
@@ -1893,7 +1955,7 @@ export default function App() {
                             backgroundColor:
                               'color-mix(in srgb, var(--c1) 13%, transparent)',
                             borderColor: 'color-mix(in srgb, var(--c1) 26%, transparent)',
-                            color: 'color-mix(in srgb, var(--c1) 75%, var(--text))',
+                            color: okunakliDersMetinRengi('var(--c1)'),
                           }}
                         >
                           <i
@@ -2043,12 +2105,11 @@ export default function App() {
                         dersRengi={aktifGorev ? dersRengiAl(aktifGorev.ders) : 'var(--c1)'}
                         asama={pomoAsama}
                         ayarlar={pomoAyarlari}
-                        kalanSn={gosterilenKalanSn}
                         toplamSn={pomoToplamSn}
                         calisiyor={pomoCalisiyor}
                         tamamlananPomo={aktifGorevTamamlananSeans}
                         onBaslatDuraklat={pomoBaslatDuraklat}
-                        onSifirla={pomoSifirla}
+                        onSifirla={pomoSayaciSifirla}
                         onAsamaAtla={pomoAsamaAtla}
                         onAyarlaraGit={() => setAktifSekme('ayarlar')}
                         onYeniPlanAc={() => setAktifSekme('yeni')}
@@ -2084,7 +2145,7 @@ export default function App() {
                                 className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold"
                                 style={{
                                   borderColor: 'var(--line)',
-                                  color: 'var(--c1)',
+                                  color: okunakliDersMetinRengi('var(--c1)'),
                                 }}
                               >
                                 Bugüne dön
@@ -2615,12 +2676,9 @@ export default function App() {
                                           </span>
 
                                           {canli && (
-                                            <span
-                                              className="absolute bottom-0 left-0 h-[3px] transition-all duration-1000"
-                                              style={{
-                                                width: `${pomoYuzde}%`,
-                                                backgroundColor: renk,
-                                              }}
+                                            <CanliPomoIlerlemeCubugu
+                                              toplamSn={pomoToplamSn}
+                                              renk={renk}
                                             />
                                           )}
                                         </div>
@@ -2699,27 +2757,28 @@ export default function App() {
                 SEKME 3: POMODORO
                ========================================================= */}
             {aktifSekme === 'pomodoro' && (
-              <PomodoroSekmesi
-                aktifGorev={aktifGorev}
-                siradakiGorevler={bekleyenGorevler}
-                dersRengiAl={dersRengiAl}
-                asama={pomoAsama}
-                ayarlar={pomoAyarlari}
-                kalanSn={gosterilenKalanSn}
-                toplamSn={pomoToplamSn}
-                calisiyor={pomoCalisiyor}
-                odakSayaci={pomoOdakSayaci}
-                toplamOdakDk={toplamOdakDk}
-                pomoSayilari={pomoSayilari}
-                onAsamaSec={pomoAsamaSec}
-                onBaslatDuraklat={pomoBaslatDuraklat}
-                onSifirla={pomoSifirla}
-                onAsamaAtla={pomoAsamaAtla}
-                onGorevSec={(g) => goreveOdakla(g)}
-                onGorevTamamla={(id, durum) => blokToggle(id, durum)}
-                onAyarlaraGit={() => setAktifSekme('ayarlar')}
-                onYeniPlanAc={() => setAktifSekme('yeni')}
-              />
+              <Suspense fallback={sekmeYukleniyorKart}>
+                <PomodoroSekmesi
+                  aktifGorev={aktifGorev}
+                  siradakiGorevler={bekleyenGorevler}
+                  dersRengiAl={dersRengiAl}
+                  asama={pomoAsama}
+                  ayarlar={pomoAyarlari}
+                  toplamSn={pomoToplamSn}
+                  calisiyor={pomoCalisiyor}
+                  odakSayaci={pomoOdakSayaci}
+                  toplamOdakDk={toplamOdakDk}
+                  pomoSayilari={pomoSayilari}
+                  onAsamaSec={pomoAsamaSec}
+                  onBaslatDuraklat={pomoBaslatDuraklat}
+                  onSifirla={pomoSayaciSifirla}
+                  onAsamaAtla={pomoAsamaAtla}
+                  onGorevSec={(g) => goreveOdakla(g)}
+                  onGorevTamamla={(id, durum) => blokToggle(id, durum)}
+                  onAyarlaraGit={() => setAktifSekme('ayarlar')}
+                  onYeniPlanAc={() => setAktifSekme('yeni')}
+                />
+              </Suspense>
             )}
 
             {/* =========================================================
@@ -3132,26 +3191,36 @@ export default function App() {
                 SEKME 6: AYARLAR
                ========================================================= */}
             {aktifSekme === 'ayarlar' && (
-              <AyarlarSekmesi
-                tema={tema}
-                onTemaSec={setTema}
-                paletId={paletId}
-                onPaletSec={setPaletId}
-                pomoAyarlari={pomoAyarlari}
-                onPomoAyarGuncelle={pomoAyarGuncelle}
-                onPomoAyarSifirla={pomoAyarlariniSifirla}
-                onSesTesti={hafifZilCal}
-                onSeansSayacSifirla={() => {
-                  setPomoSayilari({})
-                  setPomoOdakSayaci(0)
-                  setToplamOdakDk(0)
-                  setPomoDuraklatildiSn(null)
-                  kisaBildirimGoster('Yerel seans sayaçları sıfırlandı.')
-                }}
-                email={session.user.email}
-                kredi={kredi}
-                onCikisYap={() => supabase.auth.signOut()}
-              />
+              <Suspense fallback={sekmeYukleniyorKart}>
+                <AyarlarSekmesi
+                  tema={tema}
+                  onTemaSec={setTema}
+                  paletId={paletId}
+                  onPaletSec={setPaletId}
+                  pomoAyarlari={pomoAyarlari}
+                  onPomoAyarGuncelle={pomoAyarGuncelle}
+                  onPomoAyarSifirla={pomoAyarlariniSifirla}
+                  onSesTesti={hafifZilCal}
+                  onSeansSayacSifirla={() => {
+                    setPomoSayilari({})
+                    pomoYapiGuncelle({
+                      odakSayaci: 0,
+                      toplamOdakDk: 0,
+                      duraklatildiSn: null,
+                    })
+                    kisaBildirimGoster('Yerel seans sayaçları sıfırlandı.')
+                  }}
+                  email={session.user.email}
+                  sifreliHesap={
+                    Array.isArray(session.user.identities) && session.user.identities.length > 0
+                      ? session.user.identities.some((i) => i.provider === 'email')
+                      : (session.user.app_metadata?.providers || ['email']).includes('email')
+                  }
+                  onSifreDegisti={() => kisaBildirimGoster('Şifren başarıyla güncellendi.')}
+                  kredi={kredi}
+                  onCikisYap={() => supabase.auth.signOut()}
+                />
+              </Suspense>
             )}
           </>
         )}
@@ -3274,11 +3343,15 @@ export default function App() {
         </div>
       )}
 
-      <TakvimIndirModal
-        plan={plan}
-        acik={icsModalAcik}
-        onKapat={icsModalKapat}
-      />
+      {icsModalAcik && (
+        <Suspense fallback={null}>
+          <TakvimIndirModal
+            plan={plan}
+            acik={icsModalAcik}
+            onKapat={icsModalKapat}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

@@ -1,4 +1,6 @@
+import math
 import os
+import re
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -45,6 +47,39 @@ ROMA_RAKAMLARI = {
     "iv": "4",
     "ıv": "4",
 }
+
+GENEL_KONU_KELIMELERI = {
+    "konu",
+    "konular",
+    "konuları",
+    "konulari",
+    "tekrar",
+    "tekrarı",
+    "tekrari",
+    "calisma",
+    "çalışma",
+    "çalışması",
+    "calismasi",
+    "soru",
+    "sorular",
+    "çözüm",
+    "çözümü",
+    "cozum",
+    "cozumu",
+    "genel",
+    "temel",
+    "ders",
+    "bolum",
+    "bölüm",
+    "unite",
+    "ünite",
+    "pratik",
+    "pratikleri",
+    "anlatım",
+    "anlatımı",
+    "deneme",
+}
+SURE_SON_EKI_DESENI = re.compile(r"\s*\(\s*\d+\s*dk\.?\s*\)\s*$", re.IGNORECASE)
 
 SYSTEM_PROMPT = """
 Sen üniversite ve lise öğrencileri için çalışan uzman bir Sınav Takvimi Planlayıcısı ve akademik koçsun.
@@ -553,10 +588,121 @@ Listedeki her aktif derse yer ver ve sınav tarihi geçtikten sonraki günlere o
 """.strip()
 
     ham_plan = _takvim_uret(user_prompt)
-    return _plani_dogrula_ve_duzelt(
+    dogrulanmis = _plani_dogrula_ve_duzelt(
         ham_plan=ham_plan,
         dersler=istek.dersler,
         baslangic_iso=baslangic,
         gunluk_saat=istek.gunluk_saat,
         bugun_tamamlanan_dk=etkin_bugun_tamamlanan,
     )
+    dogrulanmis.sigmayan_konular = eksik_konulari_karsilastir(
+        beklenen_konular=istek.tamamlanmayan_konular,
+        uretilen_plan=dogrulanmis,
+        dersler=istek.dersler,
+    )
+    return dogrulanmis
+
+
+def _kelime_eslesir_mi(hedef_kelime: str, blok_kelime: str) -> bool:
+    if hedef_kelime == blok_kelime:
+        return True
+    if len(hedef_kelime) >= 5 and len(blok_kelime) >= 5 and hedef_kelime[:5] == blok_kelime[:5]:
+        return True
+    if len(hedef_kelime) >= 4 and len(blok_kelime) >= 4:
+        return hedef_kelime in blok_kelime or blok_kelime in hedef_kelime
+    return False
+
+
+def eksik_konulari_karsilastir(
+    beklenen_konular: list[str],
+    uretilen_plan: CalismaPlaniResponse,
+    dersler: list[DersGirdisi],
+) -> list[str]:
+    """
+    Yeniden dengelemede gönderilen tamamlanmamış konuları üretilen yeni planla karşılaştırır;
+    süre veya gün kısıtı yüzünden dışarıda kalan konuları kullanıcıya bildirmek üzere döndürür (K5).
+    """
+    if not beklenen_konular:
+        return []
+
+    ders_haritasi: dict[str, tuple[str, date]] = {
+        _turkce_kucuk(d.ad): (d.ad, date.fromisoformat(d.sinav_tarihi)) for d in dersler
+    }
+
+    tum_bloklar: list[tuple[str, str, list[str]]] = []
+    ders_bloklari: dict[str, list[tuple[str, str, list[str]]]] = {}
+    for gun in uretilen_plan.gunluk_plan:
+        for blok in gun.calisma_bloklari:
+            norm_konu = _turkce_kucuk(blok.konu)
+            blok_kelimeler = [
+                k for k in re.findall(r"[0-9a-zçğıöşü]+", norm_konu) if len(k) >= 3
+            ]
+            kayit = (blok.ders, norm_konu, blok_kelimeler)
+            tum_bloklar.append(kayit)
+            ders_bloklari.setdefault(_turkce_kucuk(blok.ders), []).append(kayit)
+
+    sigmayanlar: list[str] = []
+    gorulen_etiketler: set[str] = set()
+
+    for ham_satir in beklenen_konular:
+        satir = " ".join(str(ham_satir).split()).strip()
+        if not satir:
+            continue
+
+        suresiz = SURE_SON_EKI_DESENI.sub("", satir).strip()
+        hedef_ders_anahtari: str | None = None
+        hedef_konu_metni = suresiz
+
+        if ":" in suresiz:
+            sol, sag = suresiz.split(":", 1)
+            eslesme = _ders_eslestir(sol.strip(), ders_haritasi)
+            if eslesme is not None:
+                hedef_ders_anahtari = _turkce_kucuk(eslesme[0])
+                hedef_konu_metni = sag.strip()
+
+        norm_hedef_konu = _turkce_kucuk(hedef_konu_metni)
+        if not norm_hedef_konu:
+            continue
+
+        adaylar = (
+            ders_bloklari.get(hedef_ders_anahtari, [])
+            if hedef_ders_anahtari is not None
+            else tum_bloklar
+        )
+
+        kelimeler = [
+            k for k in re.findall(r"[0-9a-zçğıöşü]+", norm_hedef_konu) if len(k) >= 3
+        ]
+        ozel_kelimeler = [k for k in kelimeler if k not in GENEL_KONU_KELIMELERI]
+
+        karsilandi = False
+        if adaylar:
+            if not ozel_kelimeler:
+                # Beklenen konu zaten "Genel Tekrar" / "Soru Çözümü" gibi genel bir ifadeyse o derse blok ayrılması yeterlidir
+                karsilandi = True
+            else:
+                gerekli_eslesme = (
+                    len(ozel_kelimeler)
+                    if len(ozel_kelimeler) <= 2
+                    else math.ceil(len(ozel_kelimeler) * 0.66)
+                )
+                for _, norm_blok_konu, blok_kelimeler in adaylar:
+                    if norm_hedef_konu in norm_blok_konu:
+                        karsilandi = True
+                        break
+                    eslesen = sum(
+                        1
+                        for hk in ozel_kelimeler
+                        if any(_kelime_eslesir_mi(hk, bk) for bk in blok_kelimeler)
+                    )
+                    if eslesen >= gerekli_eslesme:
+                        karsilandi = True
+                        break
+
+        if not karsilandi:
+            anahtar = _turkce_kucuk(suresiz)
+            if anahtar not in gorulen_etiketler:
+                gorulen_etiketler.add(anahtar)
+                sigmayanlar.append(satir)
+
+    return sigmayanlar

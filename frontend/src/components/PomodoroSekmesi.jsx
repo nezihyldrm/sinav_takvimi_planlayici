@@ -8,6 +8,7 @@ import {
   SkipForward,
 } from 'lucide-react'
 import { PomodoroNoktalari } from './PomodoroKart'
+import { usePomoKalanSn } from '../pomoSayacMotoru'
 import { okunakliDersMetinRengi } from '../theme'
 import {
   POMODORO_ASAMA_ETIKETLERI,
@@ -21,7 +22,6 @@ export default function PomodoroSekmesi({
   dersRengiAl,
   asama,
   ayarlar,
-  kalanSn,
   toplamSn,
   calisiyor,
   odakSayaci,
@@ -36,6 +36,7 @@ export default function PomodoroSekmesi({
   onAyarlaraGit,
   onYeniPlanAc,
 }) {
+  const kalanSn = usePomoKalanSn(toplamSn)
   const boyut = 246
   const cizgiKalinligi = 7
   const yaricap = (boyut - cizgiKalinligi) / 2 - 2
@@ -157,7 +158,7 @@ export default function PomodoroSekmesi({
               className="max-w-[165px] truncate rounded-full px-3 py-0.5 text-xs font-semibold"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--pc) 15%, transparent)',
-                color: 'color-mix(in srgb, var(--pc) 75%, var(--text))',
+                color: okunakliDersMetinRengi('var(--pc)'),
               }}
             >
               {aktifGorev ? aktifGorev.ders : 'Serbest Odak'}

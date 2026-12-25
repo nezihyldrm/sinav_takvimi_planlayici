@@ -316,6 +316,7 @@ declare
   bayat_sayi integer;
   son_dakika_sayisi integer;
   mevcut_istek record;
+  eski_iptal_var boolean := false;
 begin
   select kredi into mevcut_kredi
   from public.profiller
@@ -360,7 +361,7 @@ begin
     if mevcut_istek.durum = 'isleniyor' then
       return jsonb_build_object('durum', 'devam_ediyor');
     end if;
-    delete from private.plan_uretim_istekleri where istek_anahtari = hedef_istek_anahtari;
+    eski_iptal_var := true;
   end if;
 
   if exists (
@@ -372,6 +373,7 @@ begin
     return jsonb_build_object('durum', 'eszamanli_kilit');
   end if;
 
+  -- K1: İptal/başarısız denemeler silinmediği için aynı anahtarla bile her deneme 5/dk sınırına sayılır
   select count(*) into son_dakika_sayisi
   from private.plan_uretim_istekleri
   where user_id = hedef_user_id
@@ -383,6 +385,15 @@ begin
 
   if mevcut_kredi <= 0 then
     return jsonb_build_object('durum', 'kredi_yok');
+  end if;
+
+  if eski_iptal_var then
+    update private.plan_uretim_istekleri
+    set istek_anahtari = 'iptal:' || pg_catalog.gen_random_uuid()::text,
+        updated_at = now()
+    where istek_anahtari = hedef_istek_anahtari
+      and user_id = hedef_user_id
+      and durum = 'iptal';
   end if;
 
   update public.profiller
