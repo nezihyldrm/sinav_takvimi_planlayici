@@ -273,7 +273,10 @@ export default function PomodoroSekmesi({
             className="rounded-xl p-3"
             style={{ backgroundColor: 'var(--surface-subtle)' }}
           >
-            <p className="font-mono-num text-xl font-bold" style={{ color: 'var(--c1)' }}>
+            <p
+              className="font-mono-num text-xl font-bold"
+              style={{ color: okunakliDersMetinRengi('var(--c1)') }}
+            >
               {odakSayaci}
             </p>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
@@ -284,7 +287,10 @@ export default function PomodoroSekmesi({
             className="rounded-xl p-3"
             style={{ backgroundColor: 'var(--surface-subtle)' }}
           >
-            <p className="font-mono-num text-xl font-bold" style={{ color: 'var(--c2)' }}>
+            <p
+              className="font-mono-num text-xl font-bold"
+              style={{ color: okunakliDersMetinRengi('var(--c2)') }}
+            >
               {toplamOdakDk} dk
             </p>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>

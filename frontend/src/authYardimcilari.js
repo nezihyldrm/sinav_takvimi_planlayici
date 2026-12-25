@@ -1,4 +1,4 @@
-// Supabase Auth yardımcıları: Türkçe hata çevirisi, URL dönüş parametreleri ve Google giriş bayrağı
+// Supabase Auth yardımcıları: Türkçe hata çevirisi, URL hata dönüşü ve Google giriş bayrağı
 
 export const SIFRE_MIN_UZUNLUK = 6
 
@@ -19,6 +19,9 @@ export function authHatasiniTurkcelestir(message) {
   }
   if (lower.includes('should be different from the old password')) {
     return 'Yeni şifren mevcut şifrenle aynı olamaz.'
+  }
+  if (lower.includes('current password') && (lower.includes('invalid') || lower.includes('incorrect'))) {
+    return 'Mevcut şifren hatalı.'
   }
   if (lower.includes('password should be at least')) {
     return `Şifren en az ${SIFRE_MIN_UZUNLUK} karakter olmalıdır.`
@@ -52,17 +55,16 @@ export function authHatasiniTurkcelestir(message) {
 }
 
 /**
- * E-posta bağlantısından (şifre sıfırlama / Google dönüşü) gelindiğinde URL'deki
- * Supabase parametrelerini okur. Supabase istemcisi hash'i kısa süre içinde temizlediği için
- * bu fonksiyon modül yüklenirken (senkron) bir kez çağrılmalıdır.
+ * E-posta bağlantısından dönüldüğünde yalnızca URL'deki hata parametrelerini (örn. otp_expired) okur.
+ * N1 Güvenlik Kuralı: "Yeni Şifreni Belirle" ekranı ASLA ham URL #type=recovery parametresiyle açılmaz;
+ * yalnızca Supabase Auth sunucusunun doğruladığı gerçek PASSWORD_RECOVERY olayıyla açılır.
  */
 export function authUrlDonusunuOku() {
-  if (typeof window === 'undefined') return { kurtarma: false, hata: '' }
+  if (typeof window === 'undefined') return { hata: '' }
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
   const sorgu = new URLSearchParams(window.location.search)
   const al = (anahtar) => hash.get(anahtar) || sorgu.get(anahtar) || ''
 
-  const kurtarma = al('type') === 'recovery'
   const hataKodu = al('error_code')
   const hataAciklamasi = al('error_description')
   let hata = ''
@@ -73,17 +75,16 @@ export function authUrlDonusunuOku() {
   } else if (hataKodu || al('error')) {
     const hamAciklama = hataAciklamasi.replace(/\+/g, ' ')
     const ceviri = authHatasiniTurkcelestir(hamAciklama)
-    // Çevirisi olmayan İngilizce ham mesajı kullanıcıya göstermek yerine sade Türkçe mesaj ver
     hata =
       hamAciklama && ceviri !== hamAciklama
         ? ceviri
         : 'Bağlantı doğrulanamadı veya süresi doldu. Lütfen tekrar dene.'
   }
 
-  return { kurtarma, hata }
+  return { hata }
 }
 
-// URL'deki hata parametrelerini sayfa yenilenince tekrar gösterilmemesi için temizler
+// URL'deki hata parametrelerini veya jetonsuz sahte #type=recovery eklerini temizler
 export function authUrlHatasiniTemizle() {
   if (typeof window === 'undefined') return
   const url = new URL(window.location.href)
@@ -95,9 +96,14 @@ export function authUrlHatasiniTemizle() {
       degisti = true
     }
   })
-  if (url.hash && /error(_code|_description)?=/.test(url.hash)) {
-    url.hash = ''
-    degisti = true
+  if (url.hash) {
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''))
+    const sahteKurtarma =
+      hashParams.get('type') === 'recovery' && !hashParams.get('access_token')
+    if (/error(_code|_description)?=/.test(url.hash) || sahteKurtarma) {
+      url.hash = ''
+      degisti = true
+    }
   }
   if (degisti) {
     window.history.replaceState(window.history.state, '', url.toString())

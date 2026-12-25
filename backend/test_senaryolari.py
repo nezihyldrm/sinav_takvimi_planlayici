@@ -449,6 +449,44 @@ def test_api_rezervasyon_iade_ve_guvenlik():
         assert "Algoritmalar: Doğrusal Programlama (60 dk)" in sonuc_k5.sigmayan_konular
         print("  [OK] K5: 24 konudan sığmayan 22 tanesi ('Doğrusal Programlama' dahil) doğru tespit edildi.")
 
+    # 3.7b K5 (Rakam & 60+ blok): 'Türev 1, 2, 3'ten yalnızca 'Türev 1' dönerse 'Türev 2' ve 'Türev 3' sığmayanlara düşmeli;
+    #      60'ı aşan bloklar da uyarısız düşmek yerine sığmayanlar listesine eklenmeli
+    altmis_bes_konu = [
+        "Matematik: Türev 1 (45 dk)",
+        "Matematik: Türev 2 (45 dk)",
+        "Matematik: Türev 3 (45 dk)",
+        *[f"Matematik: İntegral Uygulaması {idx} (45 dk)" for idx in range(1, 63)],
+    ]
+    assert len(altmis_bes_konu) == 65
+    turev1_ham_plan = HamCalismaPlaniResponse(
+        toplam_kalan_gun=1,
+        genel_strateji="Yalnızca Türev 1 sığdı.",
+        gunluk_plan=[
+            HamGunlukPlan(
+                tarih=g2,
+                calisma_bloklari=[
+                    HamCalismaBloku(ders="Matematik", konu="Türev 1", sure_dk=45, odak="Konu Anlatımı"),
+                ],
+                gunun_ipucu="Adım adım.",
+            )
+        ],
+    )
+    dengele_65 = YenidenDengeleIstegi(
+        dersler=[DersGirdisi(ad="Matematik", sinav_tarihi=g2, zorluk=5)],
+        gunluk_saat=1.5,
+        tamamlanmayan_konular=altmis_bes_konu,
+    )
+    with patch.object(gemini_service, "_takvim_uret", return_value=turev1_ham_plan):
+        sonuc_65 = plani_yeniden_dengele(dengele_65)
+        assert "Matematik: Türev 1 (45 dk)" not in sonuc_65.sigmayan_konular
+        assert "Matematik: Türev 2 (45 dk)" in sonuc_65.sigmayan_konular, "Türev 2 kaçırıldı!"
+        assert "Matematik: Türev 3 (45 dk)" in sonuc_65.sigmayan_konular, "Türev 3 kaçırıldı!"
+        assert "Matematik: İntegral Uygulaması 62 (45 dk)" in sonuc_65.sigmayan_konular, "60 üstü taşan blok kaçırıldı!"
+        assert len(sonuc_65.sigmayan_konular) == 64, (
+            f"65 konudan 64'ü sığmayanlarda olmalıydı, dönen: {len(sonuc_65.sigmayan_konular)}"
+        )
+        print("  [OK] K5: 'Türev 1' varken 'Türev 2' ve 'Türev 3' ile 60'ı aşan 5 taşma bloğu eksiksiz yakalandı (64/65).")
+
     # 3.8 O16: Aynı gün 2. dengelemede aktif planda biten blok 0 olsa bile diğer planlardaki bugünkü süre hesaba katılmalı
     sahte_gorev_resp = MagicMock(
         status_code=200,

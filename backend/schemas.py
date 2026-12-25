@@ -136,12 +136,12 @@ class YenidenDengeleIstegi(BaseModel):
     gunluk_saat: float = Field(..., ge=0.5, le=10.0)
     tamamlanmayan_konular: list[str] = Field(
         default_factory=list,
-        max_length=60,
-        description="Yetişmeyen veya kalan ders/konu listesi (en fazla 60 öğe)",
+        max_length=600,
+        description="Yetişmeyen veya kalan ders/konu listesi (ilk 60'ı modele gönderilir, fazlası sığmayanlara eklenir)",
     )
     tamamlanan_konular: list[str] = Field(
         default_factory=list,
-        max_length=60,
+        max_length=600,
         description="Öğrencinin bu planda tamamladığı konular (tekrar planlanmaması için)",
     )
     bugun_tamamlanan_dk: int = Field(
@@ -162,12 +162,12 @@ class YenidenDengeleIstegi(BaseModel):
     @field_validator("tamamlanmayan_konular", mode="before")
     @classmethod
     def tamamlanmayan_konulari_sinirla(cls, v: object) -> list[str]:
-        return _konu_listesi_temizle(v, maks_oge=60)
+        return _konu_listesi_temizle(v, maks_oge=600)
 
     @field_validator("tamamlanan_konular", mode="before")
     @classmethod
     def tamamlanan_konulari_sinirla(cls, v: object) -> list[str]:
-        return _konu_listesi_temizle(v, maks_oge=60)
+        return _konu_listesi_temizle(v, maks_oge=600)
 
     @field_validator("baslik", mode="before")
     @classmethod

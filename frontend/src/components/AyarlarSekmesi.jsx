@@ -287,7 +287,8 @@ export default function AyarlarSekmesi({
               <button
                 type="button"
                 onClick={onCikisYap}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-500 transition hover:opacity-90"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold transition hover:opacity-90"
+                style={{ color: 'var(--alert-rose-text)' }}
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Çıkış Yap

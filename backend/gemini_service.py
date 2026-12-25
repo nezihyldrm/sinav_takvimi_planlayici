@@ -46,7 +46,19 @@ ROMA_RAKAMLARI = {
     "ııı": "3",
     "iv": "4",
     "ıv": "4",
+    "v": "5",
+    "vi": "6",
+    "vı": "6",
+    "vii": "7",
+    "vıı": "7",
+    "viii": "8",
+    "vııı": "8",
+    "ix": "9",
+    "ıx": "9",
+    "x": "10",
 }
+
+PROMPT_KONU_SINIRI = 60
 
 GENEL_KONU_KELIMELERI = {
     "konu",
@@ -550,14 +562,22 @@ def plani_yeniden_dengele(istek: YenidenDengeleIstegi) -> CalismaPlaniResponse:
     baslangic = baslangic_dt.isoformat()
     etkin_bugun_tamamlanan = 0 if yarindan_basla else istek.bugun_tamamlanan_dk
 
+    modele_giden_eksikler = istek.tamamlanmayan_konular[:PROMPT_KONU_SINIRI]
+    tasan_eksikler = [
+        " ".join(str(k).split()).strip()
+        for k in istek.tamamlanmayan_konular[PROMPT_KONU_SINIRI:]
+        if str(k).strip()
+    ]
+    modele_giden_tamamlananlar = istek.tamamlanan_konular[:PROMPT_KONU_SINIRI]
+
     eksikler = (
-        "\n".join(f"- {k}" for k in istek.tamamlanmayan_konular)
-        if istek.tamamlanmayan_konular
+        "\n".join(f"- {k}" for k in modele_giden_eksikler)
+        if modele_giden_eksikler
         else "- Belirtilen özel konu yok, aktif dersler için dengeli telafi planı üret."
     )
     tamamlananlar = (
-        "\n".join(f"- {k}" for k in istek.tamamlanan_konular)
-        if istek.tamamlanan_konular
+        "\n".join(f"- {k}" for k in modele_giden_tamamlananlar)
+        if modele_giden_tamamlananlar
         else "- Henüz tamamlanan blok yok."
     )
     bugun_notu = (
@@ -595,22 +615,48 @@ Listedeki her aktif derse yer ver ve sınav tarihi geçtikten sonraki günlere o
         gunluk_saat=istek.gunluk_saat,
         bugun_tamamlanan_dk=etkin_bugun_tamamlanan,
     )
-    dogrulanmis.sigmayan_konular = eksik_konulari_karsilastir(
-        beklenen_konular=istek.tamamlanmayan_konular,
+    modelde_acikta_kalanlar = eksik_konulari_karsilastir(
+        beklenen_konular=modele_giden_eksikler,
         uretilen_plan=dogrulanmis,
         dersler=istek.dersler,
     )
+    dogrulanmis.sigmayan_konular = [*modelde_acikta_kalanlar, *tasan_eksikler]
     return dogrulanmis
 
 
 def _kelime_eslesir_mi(hedef_kelime: str, blok_kelime: str) -> bool:
     if hedef_kelime == blok_kelime:
         return True
+    # Rakam içeren karma belirteçler ('3nf', '2d', 'c1') birebir eşleşmelidir
+    if any(ch.isdigit() for ch in hedef_kelime) or any(ch.isdigit() for ch in blok_kelime):
+        return False
     if len(hedef_kelime) >= 5 and len(blok_kelime) >= 5 and hedef_kelime[:5] == blok_kelime[:5]:
         return True
     if len(hedef_kelime) >= 4 and len(blok_kelime) >= 4:
         return hedef_kelime in blok_kelime or blok_kelime in hedef_kelime
     return False
+
+
+def _konu_belirtecleri_cikar(norm_konu: str) -> tuple[list[str], list[str]]:
+    """
+    Konu başlığındaki anlamlı kelimeleri ve rakam/Romen rakamı belirteçlerini ('1', '2', '3'...)
+    ayrı ayrı çıkarır. Böylece 'Türev 1' yalnızca '1' içeren türev bloğuyla eşleşir, 'Türev 2' veya 'Türev 10' ile karışmaz.
+    """
+    ham_parcalar = re.findall(r"[0-9a-zçğıöşü]+", norm_konu)
+    ozel_kelimeler: list[str] = []
+    numaralar: list[str] = []
+
+    for parca in ham_parcalar:
+        if parca.isdigit():
+            numaralar.append(str(int(parca)))
+        elif parca in ROMA_RAKAMLARI:
+            numaralar.append(ROMA_RAKAMLARI[parca])
+        elif any(ch.isdigit() for ch in parca):
+            ozel_kelimeler.append(parca)
+        elif len(parca) >= 3 and parca not in GENEL_KONU_KELIMELERI:
+            ozel_kelimeler.append(parca)
+
+    return ozel_kelimeler, numaralar
 
 
 def eksik_konulari_karsilastir(
@@ -620,7 +666,7 @@ def eksik_konulari_karsilastir(
 ) -> list[str]:
     """
     Yeniden dengelemede gönderilen tamamlanmamış konuları üretilen yeni planla karşılaştırır;
-    süre veya gün kısıtı yüzünden dışarıda kalan konuları kullanıcıya bildirmek üzere döndürür (K5).
+    rakam farklarını ('Türev 1, 2, 3') da denetleyerek dışarıda kalan konuları döndürür (K5).
     """
     if not beklenen_konular:
         return []
@@ -629,15 +675,13 @@ def eksik_konulari_karsilastir(
         _turkce_kucuk(d.ad): (d.ad, date.fromisoformat(d.sinav_tarihi)) for d in dersler
     }
 
-    tum_bloklar: list[tuple[str, str, list[str]]] = []
-    ders_bloklari: dict[str, list[tuple[str, str, list[str]]]] = {}
+    tum_bloklar: list[tuple[str, str, list[str], list[str]]] = []
+    ders_bloklari: dict[str, list[tuple[str, str, list[str], list[str]]]] = {}
     for gun in uretilen_plan.gunluk_plan:
         for blok in gun.calisma_bloklari:
             norm_konu = _turkce_kucuk(blok.konu)
-            blok_kelimeler = [
-                k for k in re.findall(r"[0-9a-zçğıöşü]+", norm_konu) if len(k) >= 3
-            ]
-            kayit = (blok.ders, norm_konu, blok_kelimeler)
+            blok_kelimeler, blok_numaralar = _konu_belirtecleri_cikar(norm_konu)
+            kayit = (blok.ders, norm_konu, blok_kelimeler, blok_numaralar)
             tum_bloklar.append(kayit)
             ders_bloklari.setdefault(_turkce_kucuk(blok.ders), []).append(kayit)
 
@@ -670,15 +714,12 @@ def eksik_konulari_karsilastir(
             else tum_bloklar
         )
 
-        kelimeler = [
-            k for k in re.findall(r"[0-9a-zçğıöşü]+", norm_hedef_konu) if len(k) >= 3
-        ]
-        ozel_kelimeler = [k for k in kelimeler if k not in GENEL_KONU_KELIMELERI]
+        ozel_kelimeler, hedef_numaralar = _konu_belirtecleri_cikar(norm_hedef_konu)
 
         karsilandi = False
         if adaylar:
-            if not ozel_kelimeler:
-                # Beklenen konu zaten "Genel Tekrar" / "Soru Çözümü" gibi genel bir ifadeyse o derse blok ayrılması yeterlidir
+            if not ozel_kelimeler and not hedef_numaralar:
+                # Beklenen konu numarasız "Genel Tekrar" / "Soru Çözümü" ise o derse blok ayrılması yeterlidir
                 karsilandi = True
             else:
                 gerekli_eslesme = (
@@ -686,10 +727,21 @@ def eksik_konulari_karsilastir(
                     if len(ozel_kelimeler) <= 2
                     else math.ceil(len(ozel_kelimeler) * 0.66)
                 )
-                for _, norm_blok_konu, blok_kelimeler in adaylar:
-                    if norm_hedef_konu in norm_blok_konu:
+                for _, norm_blok_konu, blok_kelimeler, blok_numaralar in adaylar:
+                    # Rakam/Romen rakamı varsa ('Türev 1' vs 'Türev 2' vs 'Türev 10') birebir tüm rakamlar eşleşmek ZORUNDADIR
+                    if hedef_numaralar and not all(
+                        num in blok_numaralar for num in hedef_numaralar
+                    ):
+                        continue
+
+                    if not ozel_kelimeler:
                         karsilandi = True
                         break
+
+                    if not hedef_numaralar and norm_hedef_konu in norm_blok_konu:
+                        karsilandi = True
+                        break
+
                     eslesen = sum(
                         1
                         for hk in ozel_kelimeler

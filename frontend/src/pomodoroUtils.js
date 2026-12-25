@@ -101,13 +101,41 @@ export async function bildirimIzniIste() {
 export function tarayiciBildirimiGonder(baslik, govde) {
   if (typeof window === 'undefined' || !('Notification' in window)) return false
   if (Notification.permission !== 'granted') return false
+
+  const secenekler = {
+    body: govde,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: 'sinav-takvimi-pomodoro',
+  }
+
+  // N3: Android Chrome doğrudan new Notification() yerine ServiceWorkerRegistration.showNotification() gerektirir
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (reg && typeof reg.showNotification === 'function') {
+          return reg.showNotification(baslik, secenekler)
+        }
+        try {
+          new Notification(baslik, secenekler)
+        } catch {
+          // desteklenmiyorsa yoksay
+        }
+        return undefined
+      })
+      .catch(() => {
+        try {
+          new Notification(baslik, secenekler)
+        } catch {
+          // yoksay
+        }
+      })
+    return true
+  }
+
   try {
-    new Notification(baslik, {
-      body: govde,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: 'sinav-takvimi-pomodoro',
-    })
+    new Notification(baslik, secenekler)
     return true
   } catch {
     return false

@@ -61,7 +61,11 @@ export default function SifreDegistirKarti({ email, sifreliHesap, onBasarili }) 
         }
       }
 
-      const { error } = await supabase.auth.updateUser({ password: yeniSifre })
+      const { error } = await supabase.auth.updateUser(
+        sifreliHesap
+          ? { password: yeniSifre, current_password: mevcutSifre }
+          : { password: yeniSifre }
+      )
       if (error) throw new Error(authHatasiniTurkcelestir(error.message))
 
       sifirla()

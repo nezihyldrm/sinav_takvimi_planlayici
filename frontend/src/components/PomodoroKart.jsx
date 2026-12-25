@@ -42,6 +42,7 @@ export default function PomodoroKart({
   ayarlar,
   toplamSn,
   calisiyor,
+  duraklatildi = false,
   tamamlananPomo,
   onBaslatDuraklat,
   onSifirla,
@@ -62,23 +63,29 @@ export default function PomodoroKart({
     ? pomodoroToplamHesapla(aktifGorev.sure_dk, ayarlar.odakDk)
     : 1
   const halkaRengi =
-    asama === 'odak' && aktifGorev
-      ? dersRengi
+    asama === 'odak'
+      ? aktifGorev
+        ? dersRengi
+        : 'var(--c1)'
       : 'color-mix(in srgb, var(--text) 45%, transparent)'
 
   const asamaBilgisi =
     asama === 'odak'
-      ? `Seans ${Math.min(tamamlananPomo + 1, toplamPomo)}/${toplamPomo}`
+      ? aktifGorev
+        ? `Seans ${Math.min(tamamlananPomo + 1, toplamPomo)}/${toplamPomo}`
+        : `${ayarlar.odakDk} dk`
       : asama === 'uzun'
         ? `Uzun mola · ${ayarlar.uzunMolaDk} dk`
         : `Kısa mola · ${ayarlar.kisaMolaDk} dk`
+
+  const bosGorunum = !aktifGorev && !calisiyor && !duraklatildi && asama === 'odak'
 
   return (
     <section
       className="au-card au-shine flex flex-col items-center justify-between p-5 text-center sm:p-6"
       style={{ '--pc': halkaRengi }}
     >
-      {!aktifGorev ? (
+      {bosGorunum ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2.5 py-6">
           <div
             className="flex h-14 w-14 items-center justify-center rounded-full"
@@ -193,33 +200,39 @@ export default function PomodoroKart({
                   color: okunakliDersMetinRengi('var(--pc)'),
                 }}
               >
-                {aktifGorev.ders}
+                {aktifGorev ? aktifGorev.ders : 'Serbest Odak'}
               </span>
             </div>
           </div>
 
           {/* Aktif Görev Konusu ve Noktalar */}
-          <div className="space-y-2">
-            <p
-              className="line-clamp-2 max-w-[290px] text-sm font-semibold leading-snug"
-              style={{ color: 'var(--text)' }}
-            >
-              {aktifGorev.konu}
-            </p>
+          {aktifGorev ? (
+            <div className="space-y-2">
+              <p
+                className="line-clamp-2 max-w-[290px] text-sm font-semibold leading-snug"
+                style={{ color: 'var(--text)' }}
+              >
+                {aktifGorev.konu}
+              </p>
 
-            <div className="flex items-center justify-center gap-2">
-              <PomodoroNoktalari
-                toplam={toplamPomo}
-                tamamlanan={tamamlananPomo}
-                bitti={Boolean(aktifGorev.tamamlandi)}
-                aktifCalisiyor={calisiyor && asama === 'odak'}
-                renk={dersRengi}
-              />
-              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                · {aktifGorev.sure_dk} dk
-              </span>
+              <div className="flex items-center justify-center gap-2">
+                <PomodoroNoktalari
+                  toplam={toplamPomo}
+                  tamamlanan={tamamlananPomo}
+                  bitti={Boolean(aktifGorev.tamamlandi)}
+                  aktifCalisiyor={calisiyor && asama === 'odak'}
+                  renk={dersRengi}
+                />
+                <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  · {aktifGorev.sure_dk} dk
+                </span>
+              </div>
             </div>
-          </div>
+          ) : (
+            <p className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
+              Devam eden odak oturumu
+            </p>
+          )}
 
           {/* Kontrol Düğmeleri */}
           <div className="mt-4 flex items-center justify-center gap-3.5">

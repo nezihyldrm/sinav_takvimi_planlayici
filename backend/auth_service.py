@@ -432,10 +432,10 @@ def plan_gorev_ozeti_getir(
 
         satir = f"{ders_adi}: {konu_adi} ({sure_dk} dk)"[:160]
         if bitti:
-            if len(tamamlananlar) < 60:
+            if len(tamamlananlar) < 600:
                 tamamlananlar.append(satir)
         else:
-            if len(tamamlanmayanlar) < 60:
+            if len(tamamlanmayanlar) < 600:
                 tamamlanmayanlar.append(satir)
 
     return {
